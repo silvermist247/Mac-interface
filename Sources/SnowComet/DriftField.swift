@@ -10,15 +10,15 @@ final class DriftField {
 
     static let minHeight: Float = 4
     private static let maxDelta: Float = 46       // max pile height above baseline (px)
-    private let columnWidth: CGFloat = 4          // one simulation column every 4 pt
+    private static let columnWidth: CGFloat = 4   // one simulation column every 4 pt
 
     private var baseline: [Float]
     private var delta: [Float]
 
     init(width: CGFloat) {
-        let n = max(1, Int(width / columnWidth) + 1)
+        let n = max(1, Int(width / Self.columnWidth) + 1)
         baseline = (0..<n).map { i in
-            Float(frontDriftHeight(x: (CGFloat(i) + 0.5) * columnWidth, width: width))
+            Float(frontDriftHeight(x: (CGFloat(i) + 0.5) * Self.columnWidth, width: width))
         }
         delta = [Float](repeating: 0, count: n)
     }
@@ -27,7 +27,7 @@ final class DriftField {
 
     /// Interpolated current snow height (px above bottom edge) at x.
     func heightAt(x: CGFloat) -> CGFloat {
-        let pos = min(max(x / columnWidth - 0.5, 0), CGFloat(baseline.count - 1))
+        let pos = min(max(x / Self.columnWidth - 0.5, 0), CGFloat(baseline.count - 1))
         let i = Int(pos)
         let frac = Float(pos - CGFloat(i))
         let j = min(i + 1, baseline.count - 1)
@@ -42,15 +42,15 @@ final class DriftField {
     /// at or below the cursor level (you can't wipe snow from a mile above).
     func brush(x: CGFloat, cursorY: CGFloat, viewHeight: CGFloat, radius: CGFloat = 48) {
         let n = baseline.count
-        let span = Int(radius / columnWidth)
-        let center = Int(x / columnWidth)
+        let span = Int(radius / Self.columnWidth)
+        let center = Int(x / Self.columnWidth)
         let lo = max(0, center - span)
         let hi = min(n - 1, center + span)
         guard hi >= lo else { return }
 
         var removed: Float = 0
         for i in lo...hi {
-            let cx = (CGFloat(i) + 0.5) * columnWidth
+            let cx = (CGFloat(i) + 0.5) * Self.columnWidth
             let dx = abs(cx - x)
             if dx >= radius { continue }
 
@@ -79,8 +79,8 @@ final class DriftField {
 
     private func deposit(_ mass: Float, near center: CGFloat, width: CGFloat) {
         let n = baseline.count
-        let ci = Int(center / columnWidth)
-        let span = max(1, Int(width / columnWidth))
+        let ci = Int(center / Self.columnWidth)
+        let span = max(1, Int(width / Self.columnWidth))
         let lo = max(0, ci - span)
         let hi = min(n - 1, ci + span)
         guard hi >= lo else { return }
@@ -88,7 +88,7 @@ final class DriftField {
         var weights = [Float](repeating: 0, count: hi - lo + 1)
         var total: Float = 0
         for i in lo...hi {
-            let cx = (CGFloat(i) + 0.5) * columnWidth
+            let cx = (CGFloat(i) + 0.5) * Self.columnWidth
             let fall = max(0, Float(1 - abs(cx - center) / width))
             let w = fall * fall
             weights[i - lo] = w
