@@ -19,6 +19,8 @@ final class SnowView: NSView {
 
     private var flakes: [Flake] = []
     private var comets: [Comet] = []
+    private var driftField: DriftField
+    private var lastMouse: NSPoint?
     private var nextCometIn: CGFloat = 5
     private var gustIn: CGFloat = 4
     private var gustTarget: CGFloat = 0
@@ -27,8 +29,10 @@ final class SnowView: NSView {
     private var lastTime: CFTimeInterval = 0
     private var timer: Timer?
     private var observer: NSObjectProtocol?
+    private var resetObserver: NSObjectProtocol?
 
     override init(frame frameRect: NSRect) {
+        driftField = DriftField(width: max(frameRect.width, 1))
         super.init(frame: frameRect)
         buildFlakes()
 
@@ -37,6 +41,14 @@ final class SnowView: NSView {
             object: nil,
             queue: .main) { [weak self] _ in
                 self?.buildFlakes()
+            }
+
+        resetObserver = NotificationCenter.default.addObserver(
+            forName: .snowResetDrifts,
+            object: nil,
+            queue: .main) { [weak self] _ in
+                self?.driftField.reset()
+                if let bounds = self?.bounds { self?.setNeedsDisplay(bounds) }
             }
 
         lastTime = CACurrentMediaTime()
@@ -54,6 +66,16 @@ final class SnowView: NSView {
     deinit {
         timer?.invalidate()
         if let observer { NotificationCenter.default.removeObserver(observer) }
+        if let resetObserver { NotificationCenter.default.removeObserver(resetObserver) }
+    }
+
+    /// Global mouse location → view-local y-down coordinates for this screen.
+    private func toViewCoordinates(_ p: NSPoint) -> NSPoint? {
+        guard let win = self.window else { return nil }
+        let frame = win.frame
+        let x = p.x - frame.origin.x
+        let y = frame.size.height - (p.y - frame.origin.y)   // y-up → y-down
+        return NSPoint(x: x, y: y)
     }
 
     private func fr(_ lo: CGFloat, _ hi: CGFloat) -> CGFloat {
@@ -78,6 +100,11 @@ final class SnowView: NSView {
     // MARK: Simulation tick
 
     @objc private func tick(_ timer: Timer) {
+        // Overlay hidden (fullscreen video) → skip all work
+        if let win = self.window, !win.isVisible {
+            lastTime = CACurrentMediaTime()
+            return
+        }
         if Settings.shared.paused {
             lastTime = CACurrentMediaTime()
             return
@@ -101,13 +128,24 @@ final class SnowView: NSView {
         let H = bounds.height
         let decor = Settings.shared.decor
 
+        // Brush snow when the pointer moves through the drifts
+        let mouse = NSEvent.mouseLocation
+        if let local = toViewCoordinates(mouse) {
+            let moved = lastMouse.map { hypot($0.x - mouse.x, $0.y - mouse.y) > 2.5 } ?? true
+            if moved, local.x > -70, local.x < W + 70 {
+                driftField.brush(x: local.x, cursorY: local.y, viewHeight: H)
+            }
+            lastMouse = mouse
+        }
+        driftField.regrow(dt: dt)
+
         for i in flakes.indices {
             var f = flakes[i]
             f.y += f.speed * dt
             f.x += sin(t * f.freq + f.phase) * f.amp * dt + effectiveWind * 46 * dt
 
-            // Snow lands on the front drift and disappears into it
-            let floorY = (decor ? H - frontDriftHeight(x: f.x, width: W) : H) - f.r
+            // Snow lands on the (possibly wiped) front drift and disappears into it
+            let floorY = (decor ? H - driftField.heightAt(x: f.x) : H) - f.r
             if f.y >= floorY {
                 f.y = -f.r - fr(0, 90)
                 f.x = fr(0, W)
@@ -169,21 +207,22 @@ final class SnowView: NSView {
 
         guard Settings.shared.decor else { return }
 
-        // Drifts (back layer first so the front "covers" landing flakes)
+        // Drifts (back layer first so the front "covers" landing flakes).
+        // Back layer is the fixed far silhouette; the front layer is live & wipeable.
         drawDriftLayer(ctx: ctx, bounds: bounds,
                        topColor: NSColor(red: 0.93, green: 0.96, blue: 1.0, alpha: 0.92),
                        bottomColor: NSColor(red: 0.78, green: 0.84, blue: 0.93, alpha: 0.95),
-                       heightFn: backDriftHeight)
+                       heightFn: { x in backDriftHeight(x: x, width: W) })
         drawDriftLayer(ctx: ctx, bounds: bounds,
                        topColor: NSColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.98),
                        bottomColor: NSColor(red: 0.88, green: 0.91, blue: 0.97, alpha: 0.98),
-                       heightFn: frontDriftHeight)
+                       heightFn: { [driftField] x in driftField.heightAt(x: x) })
 
         // Trees planted along the front drift
         let trees: [(u: CGFloat, ht: CGFloat)] = [(0.16, 96), (0.52, 128), (0.84, 88)]
         for tree in trees {
             let x = tree.u * W
-            let baseY = H - frontDriftHeight(x: x, width: W) + 8
+            let baseY = H - driftField.heightAt(x: x) + 8
             drawTree(ctx: ctx, x: x, baseY: baseY, height: tree.ht, time: t)
         }
 
@@ -191,7 +230,7 @@ final class SnowView: NSView {
         let snowmen: [(u: CGFloat, s: CGFloat)] = [(0.33, 56), (0.68, 46)]
         for m in snowmen {
             let x = m.u * W
-            let baseY = H - frontDriftHeight(x: x, width: W) + 8
+            let baseY = H - driftField.heightAt(x: x) + 8
             drawSnowman(ctx: ctx, x: x, baseY: baseY, size: m.s)
         }
     }

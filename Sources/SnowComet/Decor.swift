@@ -22,14 +22,14 @@ func backDriftHeight(x: CGFloat, width: CGFloat) -> CGFloat {
 
 // MARK: - Drift rendering
 
-func drawDriftLayer(ctx: CGContext, bounds: NSRect, topColor: NSColor, bottomColor: NSColor, heightFn: (CGFloat, CGFloat) -> CGFloat) {
+func drawDriftLayer(ctx: CGContext, bounds: NSRect, topColor: NSColor, bottomColor: NSColor, heightFn: (CGFloat) -> CGFloat) {
     let W = bounds.width, H = bounds.height
     let path = CGMutablePath()
     path.move(to: CGPoint(x: 0, y: H))
-    path.addLine(to: CGPoint(x: 0, y: H - heightFn(0, W)))
+    path.addLine(to: CGPoint(x: 0, y: H - heightFn(0)))
     var x: CGFloat = 0
     while x <= W {
-        path.addLine(to: CGPoint(x: x, y: H - heightFn(x, W)))
+        path.addLine(to: CGPoint(x: x, y: H - heightFn(x)))
         x += 5
     }
     path.addLine(to: CGPoint(x: W, y: H))

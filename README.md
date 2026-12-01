@@ -15,6 +15,8 @@ Built as a native AppKit app (Swift Package Manager, no dependencies).
 ## What you get
 
 - 🌨️ **Snow everywhere** — over Safari, over your tabs, over whatever you're reading. Never blocks clicks.
+- 🧹 **Wipeable drifts** — sweep your cursor through the bottom snowdrifts to shove snow aside (mass is pushed into piles at the stroke edges); it slowly regrows on its own. **Reset Snowdrifts** in the menu restores them instantly.
+- 🎬 **Hides in fullscreen** — the overlay on any screen covered by a fullscreen window (fullscreen video, presentation, app) hides itself automatically and comes back when you exit.
 - ☄️ **Comets** — every ~6–13 seconds a glowing comet arcs across the screen with a fading ice-blue trail.
 - 💡 **Light strands** — three swagged strands of multicolor bulbs (warm white, red, green, blue, gold, pink) that twinkle.
 - ⛄ **Decor** — layered snowdrifts along the bottom edge, evergreen trees with blinking fairy lights and pulsing stars, and two top-hatted snowmen. Snowflakes "land" into the drifts and disappear.
@@ -59,6 +61,7 @@ Then click the **❄️** icon in the menu bar → **Launch at Login** to have i
 | Comets | toggle comet streaks |
 | Light Strands | toggle the twinkling bulbs |
 | Drifts, Trees & Snowmen | toggle bottom decor (snow keeps falling either way) |
+| Reset Snowdrifts | instantly restore the natural drift silhouette |
 | Pause Snow / Resume Snow | freeze or resume the simulation |
 | Launch at Login | register as a login item (SMAppService) |
 | Quit SnowComet (⌘Q) | exit |
@@ -79,27 +82,26 @@ SnowComet.app
 │     • isOpaque = false, background .clear, hasShadow = false
 ├── SnowView (custom NSView, 30 fps timer)
 │     • y-down coordinates, clearRect + Core Graphics redraw
-│     • snow physics: sway + gusting wind, landing floor = drift silhouette
+│     • snow physics: sway + gusting wind, landing floor = live drift height
+│     • drift field: per-column height map, cursor-brushed, regrows over time
+│     • auto-hide: polls CGWindowList; layer-0 window covering ≥85% of a screen
+│       hides that screen's overlay (fullscreen video/apps), no permissions
 │     • comets: gravity arc + fading trail beads
-│     • drifts: deterministic sine-layered silhouettes (same on every screen)
 │     • trees/snowmen/stars/lights: procedural drawing, twinkle via sin()
 └── Menu bar item (accessory app) with UserDefaults-backed settings
 ```
 
-## ⚠️ Honest status note
+## 🧪 Status
 
-This was written on a Linux machine that **cannot compile or run macOS code** —
-it has not been run yet. It was written carefully (typed CGPath/CGGradient
-calls, y-down coordinate system, deterministic drift math), but expect one or
-two small compile nits on first build. If you see an error, paste it to the
-assistant and it will fix it.
+Built and confirmed running on an M4 Mac mini (Dec 2026). Written on Linux —
+first version compiled after the user ran `./scripts/make_app.sh`.
 
 ## Troubleshooting
 
 - **`swift: command not found`** → `xcode-select --install`, or install full Xcode.
 - **Overlay appears but looks wrong on a rotated/scaled display** → `didChangeScreenParametersNotification` rebuilds windows automatically; if not, quit and relaunch.
 - **Menu bar icon missing** → quit and relaunch; look behind other menu bar icons (⌘-drag to rearrange).
-- **Snow over a fullscreen app bothers you** → Pause Snow from the menu, or remove `.fullScreenAuxiliary` as noted above.
+- **Overlay didn't hide during fullscreen** → the check runs every 0.9 s and only counts layer-0 windows covering ≥85% of a screen; nearly-fullscreen-but-not-quite windows won't trigger it. Quit/relaunch if a display was hot-unplugged mid-check.
 - **Uninstall** → Quit SnowComet from the menu (uncheck Launch at Login first), then `rm -rf /Applications/SnowComet.app ~/Library/Application\ Support/SnowComet` and delete the repo folder.
 
 ## Project layout
@@ -108,8 +110,9 @@ assistant and it will fix it.
 Package.swift
 scripts/make_app.sh          # release build + .app assembly
 Sources/SnowComet/
-  main.swift                 # app delegate, overlay windows, menu bar
+  main.swift                 # app delegate, overlay windows, menu bar, fullscreen auto-hide
   Settings.swift             # UserDefaults-backed config
-  SnowView.swift             # simulation + rendering loop
-  Decor.swift                # drifts, trees, snowmen, comets
+  SnowView.swift             # simulation + rendering loop, cursor brushing
+  DriftField.swift           # wipeable height map for the front drift
+  Decor.swift                # drift rendering, trees, snowmen, comets
 ```
