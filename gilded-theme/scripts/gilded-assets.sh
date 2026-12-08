@@ -283,13 +283,9 @@ render_still() { # render_still <evergreen|burgundy|ivory> <desktop|lock> <out.j
   esac
   make_foil "$WORK/foil.png" || return 1
   render_mask "$style" "$variant" "$mask" || return 1
-  case "$style:$variant" in
-    evergreen:desktop) stamp_monogram "$mask" $(( W*848/1000 )) $(( H*470/1000 )) $(( W*22/1000 )) "MMXXV" 0.88 ;;
-    evergreen:lock)    ;;
-    burgundy:desktop)  stamp_monogram "$mask" $(( W*822/1000 )) $(( H*500/1000 )) $(( W*21/1000 )) "MMXXV" 0.80 ;;
-    ivory:desktop)     ;;
-    *) ;;
-  esac
+  # The MMXXV medallion used to be stamped here. It is gone: the scene has no
+  # medallion, the stills should match it, and a date on a wallpaper dates the
+  # wallpaper. If you want it back: stamp_monogram "$mask" X Y R "MMXXV" 0.88
   case "$style:$variant" in
     evergreen:*) glow=0.30 ;;
     burgundy:*)  glow=0.26 ;;

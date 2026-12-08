@@ -134,8 +134,41 @@ cmd_run() {
 cmd_preview() {
   banner "Scene · preview"
   [[ -f $HTML ]] || die "missing $HTML"
-  note "opening in your browser — hover the flakes to check the feel"
-  open "$HTML"
+
+  # Serve rather than open the file directly. Two reasons, both learned the
+  # hard way: file:// runs the page in an opaque origin that some Safari
+  # versions treat oddly for canvas and pointer capture, and — more often —
+  # browsers cache a local HTML file hard enough that editing it changes
+  # nothing on screen. A served copy with no-store headers always reflects
+  # what is on disk.
+  local port="${GILDED_PREVIEW_PORT:-8791}"
+  local dir="$GILDED_ROOT/scene"
+
+  # Cache-buster in the query string as well, for browsers that ignore
+  # no-store on file-backed responses.
+  local stamp; stamp=$(date +%s)
+
+  if command -v python3 >/dev/null 2>&1; then
+    ( cd "$dir" && exec python3 -c "
+import http.server, socketserver
+class H(http.server.SimpleHTTPRequestHandler):
+    def end_headers(self):
+        self.send_header('Cache-Control','no-store, no-cache, must-revalidate, max-age=0')
+        self.send_header('Pragma','no-cache')
+        super().end_headers()
+    def log_message(self,*a): pass
+socketserver.TCPServer.allow_reuse_address=True
+with socketserver.TCPServer(('127.0.0.1', $port), H) as h: h.serve_forever()
+" >/dev/null 2>&1 & ) 
+    sleep 0.7
+    open "http://127.0.0.1:${port}/gilded-scene.html?v=${stamp}"
+    step "preview at http://127.0.0.1:${port}/gilded-scene.html"
+    note "served with no-store, so an edit shows up on reload"
+    note "stop the server with:  pkill -f 'http.server|SimpleHTTPRequestHandler'"
+  else
+    open "$HTML?${stamp}"
+    note "python3 not found — opened the file directly, which may be cached"
+  fi
 }
 
 cmd_agent() {
