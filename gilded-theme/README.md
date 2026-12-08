@@ -37,17 +37,33 @@ than faked. `docs/NOTES.md` is the honest list of which is which.
 
 ## Install
 
+The repo ships its finished art — three 4K wallpapers, lock-screen variants,
+ten icons, eight folder arts and three bells. You do **not** need to render
+anything to use the theme.
+
 ```bash
-brew install imagemagick          # the only dependency
-cd gilded-theme
-./bin/gilded install              # walks all nine phases, asks before each
+git clone https://github.com/silvermist247/Mac-interface.git
+cd Mac-interface/gilded-theme
+./bin/gilded install              # nine phases, asks before each
 ```
 
-Or, all at once:
+That takes about ten seconds. Nothing else is required.
+
+Or non-interactive:
 
 ```bash
 ./bin/gilded install -y
 ```
+
+**ImageMagick is optional.** It is only needed if you want to *regenerate* the
+art — a different seed, a 5K display, a custom palette:
+
+```bash
+brew install imagemagick
+./bin/gilded install --force      # re-render everything (~7 min at 4K)
+```
+
+Without it, the installer uses the art already in the repo and says so.
 
 ---
 

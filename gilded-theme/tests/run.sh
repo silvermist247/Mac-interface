@@ -293,6 +293,7 @@ PY
 # ═════════════════════════════════════════════════════════════════════════════
 #  5. adversarial inputs
 # ═════════════════════════════════════════════════════════════════════════════
+setup_sandbox   # the CLI tests run install.sh, which needs fake Darwin
 printf '\n  %s\n' "$(dim 'the gilded command')"
 
 t "gilded help exits 0" bash -c "'$ROOT/bin/gilded' help >/dev/null 2>&1"
@@ -307,6 +308,31 @@ t "gilded status handles a Mac with no journal" bash -c "
   export HOME=\$(mktemp -d)
   out=\$('$ROOT/bin/gilded' 2>&1)
   case \$out in *'never been dressed'*) exit 0 ;; *) echo \"\$out\"; exit 1 ;; esac"
+t "a dressed repo does not re-forge its art" bash -c "
+  export HOME=\$(mktemp -d) FAKE_DEFAULTS=\$(mktemp -d)
+  export PATH="$SANDBOX/bin:\$PATH"
+  out=\$('$ROOT/install.sh' --all 2>&1)
+  case \$out in *'nothing to forge'*) exit 0 ;; *) echo 'forced a re-render on a complete checkout'; exit 1 ;; esac"
+
+t "an art-less checkout still forges what it can" bash -c "
+  export HOME=\$(mktemp -d) FAKE_DEFAULTS=\$(mktemp -d)
+  T=\$(mktemp -d); cp -r '$ROOT' \"\$T/repo\"
+  rm -f \"\$T/repo\"/wallpapers/*.jpg \"\$T/repo\"/sounds/*.aiff
+  # A PATH with the fake-Darwin stubs but deliberately no ImageMagick: the run
+  # must warn, skip the walls, and still rebuild the bells.
+  NB=\$(mktemp -d)
+  for b in bash sh grep sed awk cat ls wc tr head tail cut date mkdir rm cp mv \
+           chmod dirname basename python3 printf env mktemp find sort uniq tee touch; do
+    p=\$(command -v \$b 2>/dev/null) && ln -sf \"\$p\" \"\$NB/\$b\"
+  done
+  out=\$(cd \"\$T/repo\" && PATH=\"$SANDBOX/bin:\$NB\" bash ./install.sh --all 2>&1)
+  case \$out in *'ImageMagick not found'*) ;; *) echo 'no warning about the missing forge'; exit 1 ;; esac
+  case \$out in *'synthesise bell alerts'*) exit 0 ;; *) echo 'skipped the bells too'; exit 1 ;; esac"
+
+t "install.sh accepts --force" bash -c "
+  out=\$('$ROOT/install.sh' --force --dry-run 2>&1)
+  case \$out in *'unknown argument'*) exit 1 ;; *) exit 0 ;; esac"
+
 t "gilded countdown agrees with the plugin" bash -c "
   export HOME=\$(mktemp -d) PATH='$SANDBOX/bin:\$PATH'
   a=\$('$ROOT/bin/gilded' countdown 2>&1 | tr -dc '0-9' | head -c 4)
@@ -314,8 +340,6 @@ t "gilded countdown agrees with the plugin" bash -c "
   [[ \$a == \$b ]] || { echo \"cli=\$a plugin=\$b\"; exit 1; }"
 
 printf '\n  %s\n' "$(dim 'adversarial inputs')"
-# fresh sandbox: the fake-Darwin binaries must still be on PATH
-setup_sandbox
 
 t "revert on a never-dressed Mac is clean" bash -c "
   export HOME=\$(mktemp -d) FAKE_DEFAULTS=\$(mktemp -d)

@@ -10,6 +10,7 @@
 #    ./install.sh --assets-only   # just build the art library
 #    ./install.sh --dry-run       # show the plan, run nothing
 #    ./install.sh --no-assets     # assume art already exists (faster)
+#    ./install.sh --force         # re-render art even if it is already there
 #
 #  Requirements: macOS 12+, Xcode Command Line Tools (for python3),
 #  ImageMagick for the wallpaper forge (brew install imagemagick).
@@ -24,6 +25,7 @@ ALL=0
 DRY=0
 ASSETS_ONLY=0
 SKIP_ASSETS=0
+FORCE_ASSETS=0
 for a in "$@"; do
   case "$a" in
     --all)         ALL=1 ;;
@@ -31,6 +33,7 @@ for a in "$@"; do
     --dry-run)     DRY=1 ;;
     --assets-only) ASSETS_ONLY=1 ;;
     --no-assets)   SKIP_ASSETS=1 ;;
+    --force)       FORCE_ASSETS=1 ;;
     -h|--help)     awk 'NR>2 && /^#/ { sub(/^# ?/, ""); print; next } NR>2 { exit }' "$0"; exit 0 ;;
     *) die "unknown argument: $a (try --help)" ;;
   esac
@@ -91,10 +94,21 @@ note "evergreen field · burgundy accent · antique gold jewel · ivory text"
   if (( SKIP_ASSETS )); then
     note "skipped (--no-assets)"
   else
-    if ! command -v convert >/dev/null 2>&1 && ! command -v magick >/dev/null 2>&1; then
+    # The repo ships its art. Re-rendering it takes ~7 minutes and produces
+    # byte-identical files (the forge is deterministic), so by default we only
+    # forge what is actually missing. --force re-renders everything.
+    have_wall=0; have_icons=0; have_fold=0; have_snd=0
+    [[ $(ls "$HERE"/wallpapers/*.jpg 2>/dev/null | wc -l) -ge 3 ]] && have_wall=1
+    [[ $(ls "$HERE"/icons/*.png 2>/dev/null | wc -l) -ge 9 ]] && have_icons=1
+    [[ $(ls "$HERE"/folders/*.png 2>/dev/null | wc -l) -ge 6 ]] && have_fold=1
+    [[ $(ls "$HERE"/sounds/*.aiff 2>/dev/null | wc -l) -ge 3 ]] && have_snd=1
+    if (( have_wall && have_icons && have_fold && have_snd )) && (( ! FORCE_ASSETS )); then
+      note "art already present: 3 wallpapers, icons, folder art, 3 bells"
+      note "nothing to forge (use --force to re-render)"
+    elif ! command -v convert >/dev/null 2>&1 && ! command -v magick >/dev/null 2>&1; then
       warn "ImageMagick not found — the wallpaper forge will be skipped"
       note "install it with:  brew install imagemagick"
-      note "then re-run:      ./scripts/gilded-assets.sh"
+      note "the art already in the repo will be used as-is"
     else
       # Detect the machine's native resolution so the stills are pixel-exact.
       size="4k"
@@ -103,10 +117,12 @@ note "evergreen field · burgundy accent · antique gold jewel · ivory text"
               | grep -oE '[0-9]{4} x [0-9]{3,4}' | head -1 | tr -d ' ')
         [[ -n $res ]] && size="$res"
       fi
-      run "render wallpapers (${size})" "$HERE/scripts/gilded-assets.sh" --size "$size" --only wallpapers
+      (( have_wall )) && (( ! FORCE_ASSETS )) || \
+        run "render wallpapers (${size})" "$HERE/scripts/gilded-assets.sh" --size "$size" --only wallpapers
     fi
-    run "synthesise bell alerts" "$HERE/scripts/gilded-sounds.sh"
-    run "render icon set"      "$HERE/scripts/gilded-assets.sh" --only icons,folders --no-forge 2>/dev/null || true
+    (( have_snd )) && (( ! FORCE_ASSETS )) || run "synthesise bell alerts" "$HERE/scripts/gilded-sounds.sh"
+    (( have_icons && have_fold )) && (( ! FORCE_ASSETS )) || \
+      run "render icon set" "$HERE/scripts/gilded-assets.sh" --only icons,folders --no-forge 2>/dev/null || true
   fi
 
   # ───────────────────────────────────────────────────────────────────────────

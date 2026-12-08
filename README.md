@@ -12,10 +12,13 @@ Gold       #C9A227      Ivory     #F4EFE4
 ## → [gilded-theme/](gilded-theme/)
 
 ```bash
-brew install imagemagick
-cd gilded-theme
-./install.sh
+git clone https://github.com/silvermist247/Mac-interface.git
+cd Mac-interface/gilded-theme
+./bin/gilded install
 ```
+
+The art ships with the repo — nothing to render, nothing to install.
+ImageMagick is only needed to *regenerate* it (`./bin/gilded install --force`).
 
 | | |
 |---|---|
