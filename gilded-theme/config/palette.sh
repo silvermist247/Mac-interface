@@ -24,6 +24,13 @@ GILDED_BURGUNDY_LIFT="#8A2A38"
 GILDED_GOLD_BRIGHT="#F2DFA4"
 GILDED_GOLD_DEEP="#7E6012"
 GILDED_NOIR_TONE="#0A0908"
+
+# Hextech (Phase 0b). The Arcane pass adds a cold light-source colour. It is
+# used ONLY for emitted light and arcane script — the four Phase-0 colours
+# remain the whole composition, so the palette is still four plus one glow.
+GILDED_HEXTECH="#6FB3C9"
+GILDED_HEXTECH_DEEP="#2E5F73"
+GILDED_HEXTECH_CORE="#C8ECF5"
 GILDED_ASH="#2A2A28"
 
 # Derived RGB triplets for defaults / ANSI (r g b, 0-255)

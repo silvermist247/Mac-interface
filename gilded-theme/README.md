@@ -147,8 +147,23 @@ So the same composition also exists as a live canvas:
 ./bin/gilded scene stop
 ```
 
-Snowflakes scatter from your pointer, light up gold, and spring back. A gold
-ring replaces the cursor, with a short spark trail behind it.
+It is a dark room with a **hextech lantern** hanging in it. Cold blue light
+spills from a faceted crystal caged in gold, with a slowly turning arcane
+script drifting through the gloom. Snow falls; the flakes that pass near the
+lantern catch its light and glow.
+
+**Drag the lantern** and the room comes up around it: two nutcrackers and two
+gingerbread figures in gilt line-work, and a band of Fair Isle knitting along
+the bottom of the desk — chevrons, diamonds and a ribbed hem, cast in wool so
+deep a green it is nearly black. Everything the light does not reach stays in
+shadow, so the room is a thing you uncover rather than a picture you look at.
+
+The lantern, the motifs and the knit are all the 2017 winter-event *language*
+— nutcracker, gingerbread, Fair Isle, snow — drawn from public-domain holiday
+iconography. No game characters are reproduced anywhere in this theme.
+
+The four colours still rule the structure. Only the emitted light and the
+arcane script are allowed a fifth: `#6FB3C9` glow, `#C8ECF5` core.
 
 The trade-off, stated plainly: **a window that receives hover cannot sit
 behind Finder's desktop icons.** The window level that allows one forbids the
