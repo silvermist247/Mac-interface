@@ -1,0 +1,234 @@
+#!/usr/bin/env bash
+#
+#  gilded — one command for The Gilded Edition
+#
+#  You installed this three weeks ago, or yesterday, or the tab has been open
+#  since December. This is the thing you type when you do not remember any of
+#  that. It is a thin front door: every verb below dispatches to the script
+#  that actually owns the work, so there is one implementation of each change
+#  and one place for it to go wrong.
+#
+#    gilded              what is on this Mac right now, and what to do next
+#    gilded install      walk the nine phases (interactive)
+#    gilded install -y   walk them and answer yes to everything
+#    gilded dry          print the plan, change nothing
+#    gilded daypart      turn the 07:30/15:00/19:30 wallpaper rotation on
+#    gilded festive      dress for the evening (Focus, playlist, lights)
+#    gilded retire       put the evening away
+#    gilded countdown    print the days, and where the menu-bar plugin is
+#    gilded revert       the Holiday Return Policy — undo everything
+#    gilded doctor       check this Mac can run all of it
+#
+set -uo pipefail
+
+HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd -- "$HERE/.." && pwd)"          # repo root: bin/ is one level down
+# shellcheck source=../scripts/lib/common.sh
+source "$ROOT/scripts/lib/common.sh"
+
+usage() { awk 'NR>2 && /^#/ { sub(/^# ?/, ""); print; next } NR>2 { exit }' "$0"; }
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  status — the honest answer to "what is running again?"
+# ─────────────────────────────────────────────────────────────────────────────
+
+# A phase counts as "on" only if the journal holds a record for it. That is a
+# deliberately conservative test: it means the theme was applied *and* the
+# revert still knows how to undo it. A Mac where someone hand-edited a default
+# shows as off, because it is.
+phase_state() { # phase_state <action> <key> → on|off
+  if manifest_has "$1" "$2"; then printf 'on'; else printf 'off'; fi
+}
+
+cmd_status() {
+  printf '\n   %s   %s\n' \
+    "$(gild_gold '◆')" "$(gild_bold 'THE GILDED EDITION')"
+  printf '   %s\n\n' "$(gild_dim 'a software-only couture skin for macOS')"
+
+  if [[ ! -f $GILDED_MANIFEST ]]; then
+    printf '   %s\n\n' "$(gild_dim 'no journal — this Mac has never been dressed.')"
+    printf '   %s  %s\n' "$(gild_gold '→')" "$(gild_bold './install.sh')      walk the nine phases"
+    printf '   %s  %s\n\n' "$(gild_dim ' ') " "$(gild_dim './install.sh --dry-run   see the plan first')"
+    return 0
+  fi
+
+  local accent highlight dock dark trans
+  accent=$(defaults_get NSGlobalDomain AppleAccentColor)
+  highlight=$(defaults_get NSGlobalDomain AppleHighlightColor)
+  dock=$(defaults_get com.apple.dock autohide)
+  dark=$(defaults_get NSGlobalDomain AppleInterfaceStyle)
+  # reduceTransparency lives in com.apple.universalaccess, not NSGlobalDomain
+  trans=$(defaults_get com.apple.universalaccess reduceTransparency)
+
+  row() { printf '   %s %-22s %s\n' "$1" "$2" "$3"; }
+  on()   { printf '%s' "$(gild_gold '●')"; }
+  off()  { printf '%s' "$(gild_dim '○')"; }
+  # defaults writes -bool true, and reads it back as either `1` or `true`
+  # depending on the writer. Both mean on.
+  is_on() { [[ ${1:-} == 1 || ${1:-} == true || ${1:-} == YES ]]; }
+
+  printf '   %s\n' "$(gild_dim 'chrome')"
+  row "$([[ ${accent:-} == 3 ]] && on || off)" "accent" \
+      "$([[ ${accent:-} == 3 ]] && printf 'system green' || printf '%s' "${accent:-unset}")"
+  case "${highlight:-}" in
+    0.7882*|*Gold*) row "$(on)" "highlight" 'antique gold — this is the one that reads' ;;
+    '')             row "$(off)" "highlight" 'unset (macOS default blue)' ;;
+    *)              row "$(off)" "highlight" "${highlight}" ;;
+  esac
+  row "$([[ ${dark:-} == Dark ]] && on || off)" "appearance" "${dark:-Light}"
+  row "$(is_on "${dock:-}" && on || off)" "dock hidden" "autohide=${dock:-0}"
+  row "$(is_on "${trans:-}" && on || off)" "solid chrome" "reduceTransparency=${trans:-0}"
+
+  # Is the skin actually on right now? The gold highlight is the tell — it is
+  # what a dressed Mac looks like, and nothing else in the theme is as visible.
+  if [[ ${highlight:-} == 0.7882* || ${highlight:-} == *Gold* ]]; then
+    printf '\n   %s\n' "$(gild_gold 'the skin is on.')"
+  else
+    printf '\n   %s %s\n' "$(gild_dim 'the skin is off.')" \
+      "$(gild_dim 'the art is still here; run ./install.sh --no-assets to dress again.')"
+  fi
+
+  printf '\n   %s\n' "$(gild_dim 'pieces')"
+  local n_wall n_icon n_snd n_fold
+  n_wall=$(ls "$ROOT"/wallpapers/*.jpg 2>/dev/null | wc -l | tr -d ' ')
+  n_icon=$(ls "$ROOT"/icons/*.png 2>/dev/null | wc -l | tr -d ' ')
+  n_fold=$(ls "$ROOT"/folders/*.png 2>/dev/null | wc -l | tr -d ' ')
+  n_snd=$(ls "$ROOT"/sounds/*.aiff 2>/dev/null | wc -l | tr -d ' ')
+  row "$([[ ${n_wall:-0} -ge 3 ]] && on || off)" "wallpapers" "$n_wall stills in wallpapers/"
+  row "$([[ ${n_icon:-0} -ge 9 ]] && on || off)" "icons"      "$n_icon PNG in icons/"
+  row "$([[ ${n_fold:-0} -ge 6 ]] && on || off)" "folder art" "$n_fold PNG in folders/"
+  row "$([[ ${n_snd:-0}  -ge 3 ]] && on || off)" "bells"      "$n_snd AIFF in sounds/"
+  if [[ -d $HOME/Library/Sounds ]]; then
+    local installed
+    installed=$(ls "$HOME/Library/Sounds/Gilded"*.aiff 2>/dev/null | wc -l | tr -d ' ')
+    row "$([[ ${installed:-0} -ge 3 ]] && on || off)" "bells installed" "$installed in ~/Library/Sounds"
+  fi
+
+  printf '\n   %s\n' "$(gild_dim 'ritual')"
+  # gilded-festive is generated by gilded-ritual.sh, never shipped — its
+  # presence is the honest test of whether Phase 7 has been run.
+  if [[ -x $ROOT/bin/gilded-festive ]]; then
+    row "$(on)" "festive switch" 'bin/gilded-festive on|off'
+  else
+    row "$(off)" "festive switch" 'not created — run gilded install'
+  fi
+  if [[ -f $HOME/Library/LaunchAgents/com.gilded.festive.plist ]]; then
+    row "$(on)" "18:00 schedule" 'com.gilded.festive loaded'
+  else
+    row "$(off)" "18:00 schedule" 'not scheduled'
+  fi
+  if [[ -f "$HOME/Library/Application Support/xbar/plugins/gilded.15m.sh" ]]; then
+    row "$(on)" "menu-bar countdown" 'xbar plugin linked'
+  else
+    row "$(off)" "menu-bar countdown" 'not linked'
+  fi
+
+  # ── the journal itself
+  local rows
+  rows=$(wc -l < "$GILDED_MANIFEST" | tr -d ' ')
+  printf '\n   %s %s\n' "$(gild_dim 'journal')" \
+    "$(gild_dim "$rows records in ~/.gilded/manifest.tsv")"
+  printf '   %s\n\n' "$(gild_dim 'every change above is undoable from that file')"
+
+  printf '   %s  %s\n' "$(gild_gold '→')" "$(gild_bold './install.sh --no-assets')   add anything missing"
+  printf '   %s  %s\n\n' "$(gild_dim ' ') " "$(gild_dim './scripts/gilded-revert.sh    put it all back')"
+}
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  doctor — can this Mac run the whole thing?
+# ─────────────────────────────────────────────────────────────────────────────
+cmd_doctor() {
+  printf '\n   %s  %s\n\n' "$(gild_gold '◆')" "$(gild_bold 'can this Mac run it')"
+  local ok=0
+  chk() { # chk <label> <test...>
+    local label="$1"; shift
+    if "$@" >/dev/null 2>&1; then
+      printf '   %s %s\n' "$(gild_gold '✓')" "$label"
+    else
+      printf '   %s %s\n' "$(gild_dim '✗')" "$label"
+      ok=1
+    fi
+  }
+  note() { printf '     %s\n' "$(gild_dim "$1")"; }
+
+  chk "macOS 12 or later"        bash -c '[[ $(uname -s) == Darwin ]] && (( $(sw_vers -productVersion | cut -d. -f1) >= 12 ))'
+  note "$(sw_vers -productVersion 2>/dev/null || echo 'not macOS — this is a Mac skin')"
+  chk "bash 4 or later"          bash -c '(( BASH_VERSINFO[0] >= 4 ))'
+  chk "python3 present"          command -v python3
+  note "$(python3 -V 2>&1 || echo 'xcode-select --install')"
+  chk "python3 has plistlib"     python3 -c 'import plistlib'
+  chk "python3 has aifc"         python3 -c 'import aifc' 
+  note 'if this fails on 3.13+, the bells fall back to the manual writer'
+  chk "ImageMagick convert"      command -v convert
+  note "$(convert -version 2>/dev/null | head -1 || echo 'brew install imagemagick')"
+
+  # optional
+  printf '\n   %s\n' "$(gild_dim 'optional')"
+  for tool in xbar swiftbar; do
+    if command -v "$tool" >/dev/null 2>&1; then
+      printf '   %s %s\n' "$(gild_gold '✓')" "$tool (menu-bar countdown)"
+    fi
+  done
+  [[ -d "/Applications/xbar.app" || -d "/Applications/SwiftBar.app" ]] && \
+    printf '   %s %s\n' "$(gild_gold '✓')" 'a menu-bar plugin host is installed'
+  command -v fileicon >/dev/null 2>&1 && \
+    printf '   %s %s\n' "$(gild_gold '✓')" 'fileicon (custom folder icons)'
+  command -v folderify >/dev/null 2>&1 && \
+    printf '   %s %s\n' "$(gild_gold '✓')" 'folderify'
+
+  if (( ok )); then
+    printf '\n   %s\n\n' "$(gild_dim 'one or more required tools are missing — see above.')"
+    return 1
+  fi
+  printf '\n   %s\n\n' "$(gild_dim 'all required tools present.')"
+}
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  countdown
+# ─────────────────────────────────────────────────────────────────────────────
+cmd_countdown() {
+  # Never re-derive the date maths here. gilded-countdown.sh owns it (and
+  # handles the rollover to next year). One implementation, one truth.
+  local days label
+  read -r days label < <("$ROOT/scripts/gilded-countdown.sh" 2>/dev/null) || true
+  if [[ -n ${label:-} ]]; then
+    printf '   %s  %s\n\n' "$(gild_gold "$days")" "$(gild_bold "$label")"
+  else
+    printf '   %s\n\n' "$(gild_dim 'could not read the countdown')"
+  fi
+  local plug="$HOME/Library/Application Support/xbar/plugins"
+  if [[ -L "$plug/gilded.15m.sh" || -f "$plug/gilded.15m.sh" ]]; then
+    printf '   %s\n' "$(gild_dim "menu bar: linked at $plug/gilded.15m.sh")"
+  else
+    printf '   %s %s\n' "$(gild_dim 'menu bar: not linked.')" \
+      "$(gild_dim 'see docs/RUNBOOK.md → Phase 9')"
+  fi
+  printf '\n'
+}
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  dispatch
+# ─────────────────────────────────────────────────────────────────────────────
+verb="${1:-status}"
+[[ $# -gt 0 ]] && shift
+
+case "$verb" in
+  status|st|'')      cmd_status ;;
+  doctor|dr)         cmd_doctor ;;
+  countdown|days)    cmd_countdown ;;
+  install)
+    if [[ ${1:-} == -y || ${1:-} == --yes ]]; then shift; exec "$ROOT/install.sh" --all "$@"; fi
+    exec "$ROOT/install.sh" "$@" ;;
+  dry|plan)          exec "$ROOT/install.sh" --dry-run "$@" ;;
+  assets)            exec "$ROOT/scripts/gilded-assets.sh" "$@" ;;
+  chrome)            exec "$ROOT/scripts/gilded-chrome.sh" "$@" ;;
+  wallpaper|wall)    exec "$ROOT/scripts/gilded-wallpaper.sh" "$@" ;;
+  daypart)           exec "$ROOT/scripts/gilded-wallpaper.sh" daypart "$@" ;;
+  festive)           exec "$ROOT/scripts/gilded-ritual.sh" "${1:-festive}" ;;
+  retire)            exec "$ROOT/scripts/gilded-ritual.sh" retire ;;
+  revert|undo)
+    exec "$ROOT/scripts/gilded-revert.sh" "$@" ;;
+  test|tests)        exec "$ROOT/tests/run.sh" "$@" ;;
+  help|-h|--help)    usage ;;
+  *) die "unknown verb: $verb (try: gilded help)" ;;
+esac
