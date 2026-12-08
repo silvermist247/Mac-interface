@@ -1,0 +1,138 @@
+# 🎄 The Gilded Edition
+
+A software-only couture skin for macOS. Nothing is glued to the machine,
+nothing needs sudo, and everything is reversible in January.
+
+```
+Evergreen  #0B3B2E      Burgundy  #6B1F2A
+Gold       #C9A227      Ivory     #F4EFE4
+```
+
+![The three stills](../gilded-theme/wallpapers/) — emerald velvet with gold
+filigree, burgundy silk with engraved snow, ivory frost with gilded botanicals.
+
+---
+
+## What this actually is
+
+Twenty ideas from the brief, implemented as **nine scripts, one journal, and
+three generated wallpapers**. Every phase that macOS allows you to script is
+scripted; every phase it *doesn't* is documented with the exact clicks rather
+than faked. `docs/NOTES.md` is the honest list of which is which.
+
+| Phase | Command | What it changes |
+|---|---|---|
+| 0 · Palette | `config/palette.sh` | the four colours, everywhere |
+| 1 · Assets | `./scripts/gilded-assets.sh` | 3 wallpapers ×2, 9 icons, 6 folder arts, 3 bells |
+| 2 · Chrome | `./scripts/gilded-chrome.sh apply` | accent, **gold highlight**, dark, lacquer, Dock, menu bar |
+| 3 · Wallpaper | `./scripts/gilded-wallpaper.sh set evergreen` | desktop, lock, day-part rotation |
+| 4 · Icons | `fileicon set ~/Projects icons/gilded-projects.png` | folder art |
+| 5 · Sound | `./scripts/gilded-sounds.sh --install --select` | bells + startup chime |
+| 6 · Ambience | *GUI* → `docs/RUNBOOK.md` | Night Shift, hearth screensaver, hot corner |
+| 7 · Ritual | `./scripts/gilded-ritual.sh festive` | one command that transforms the machine |
+| 8 · Details | `./scripts/gilded-terminal.sh install` | Terminal, prompt, countdown, calendar |
+| 9 · Return | `./scripts/gilded-revert.sh` | **everything back** |
+
+---
+
+## Install
+
+```bash
+brew install imagemagick          # the only dependency
+cd gilded-theme
+./install.sh                      # walks all nine phases, asks before each
+```
+
+Or, all at once:
+
+```bash
+./install.sh --all
+```
+
+---
+
+## The one command
+
+```bash
+./bin/gilded-festive on      # burgundy silk, Festive Hours, the playlist
+./bin/gilded-festive off     # evergreen velvet, focus released, music paused
+```
+
+Wire it to the Dock, a Stream Deck key, or ⌥⌘F. Schedule it for 18:00 with:
+
+```bash
+./scripts/gilded-ritual.sh schedule on
+```
+
+---
+
+## The wallpaper forge
+
+The three stills are **generated**, not downloaded. An AWK motif library draws
+frames, art-deco fans, engraved snowflakes and botanical vines; the mask becomes
+the alpha channel of a gold-foil plate with a brushed-metal luminance field,
+composited over a velvet/silk/paper base built from gradients and grain.
+
+```bash
+./scripts/gilded-assets.sh --size 5k              # 5120×2880
+./scripts/gilded-assets.sh --size 2560x1080       # ultrawide
+./scripts/gilded-assets.sh --only wallpapers      # ~7 min at 4K
+./scripts/gilded-assets.sh --seed 2026            # different art, same palette
+```
+
+Deterministic, palette-locked and scalable: the foil's colour ramp is generated
+from `#C9A227` at render time, so nothing in the art can drift off-palette.
+
+---
+
+## The bells
+
+Also generated. Three AIFFs synthesised from a fundamental plus four inharmonic
+partials — the physics of a small struck brass bell rather than a sleigh sample.
+
+```bash
+./scripts/gilded-sounds.sh --install --select
+```
+
+No sample library, no licence, nothing to attribute.
+
+---
+
+## The return policy
+
+The theme keeps a journal: `~/.gilded/manifest.tsv`, one line per mutation,
+written *before* the mutation happens.
+
+```bash
+./scripts/gilded-revert.sh --dry-run    # print exactly what would be restored
+./scripts/gilded-revert.sh              # restore it
+./scripts/gilded-revert.sh --purge      # restore, then delete the journal
+```
+
+It remembers the value each key held **before** the theme touched it, and
+deletes keys that did not exist rather than guessing a default. Safe to run
+twice; safe on a Mac that was never dressed.
+
+---
+
+## Docs
+
+- **`docs/RUNBOOK.md`** — every phase, every click, every flag
+- **`docs/QA.md`** — the 15-minute reveal walk-through
+- **`docs/NOTES.md`** — what macOS will and won't let a script do, and why
+- **`docs/REVERT.md`** — the per-idea teardown, including the GUI steps
+
+---
+
+## Requirements
+
+- macOS 12 Monterey or later
+- ImageMagick (`brew install imagemagick`) — only for the wallpaper forge
+- `fileicon` or `folderify` — only for folder icons
+- Xcode Command Line Tools — for `python3` (bell synthesis, countdown)
+
+No sudo. No kernel extensions. No telemetry. No network calls at runtime.
+
+---
+
+*Seventeen days to Christmas. Go.*

@@ -1,0 +1,10 @@
+# Lossless masters are regenerable — keep the JPEGs, ignore the PNGs.
+wallpapers/*.png
+
+# OS noise
+.DS_Store
+__pycache__/
+*.pyc
+
+# Local state
+bin/
