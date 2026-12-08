@@ -136,6 +136,32 @@ open(sys.argv[2], \"w\").write(m.group(1))
   node --check /tmp/gilded-scene-check.js
 ' _ "$ROOT/scene/gilded-scene.html"
 
+SCENE="$ROOT/scene/gilded-scene.html"
+for spec in \
+  "scene has a draggable lantern|lantern.dragging|function drawLantern|pointerdown" \
+  "scene reveals through darkness|buildRoomGradient|drawDarkness" \
+  "scene has falling snow|class Snowflake|reset(false)" \
+  "scene degrades rather than stuttering|function adapt|4.2e6"
+do
+  IFS='|' read -r label p1 p2 p3 <<<"$spec"
+  ok=1
+  for pat in "$p1" "$p2" "$p3"; do
+    [[ -n $pat ]] && { grep -q -- "$pat" "$SCENE" || ok=0; }
+  done
+  if (( ok )); then
+    PASS=$((PASS+1)); printf '  %s %s\n' "$(green '✓')" "$label"
+  else
+    FAIL=$((FAIL+1)); FAILED_NAMES+=("$label")
+    printf '  %s %s\n' "$(red '✗')" "$label"
+  fi
+done
+if grep -q "MMXXV" "$SCENE"; then
+  FAIL=$((FAIL+1)); FAILED_NAMES+=("scene has no MMXXV medallion")
+  printf '  %s %s\n' "$(red '✗')" "scene has no MMXXV medallion"
+else
+  PASS=$((PASS+1)); printf '  %s %s\n' "$(green '✓')" "scene has no MMXXV medallion"
+fi
+
 t "scene locks to the four palette colours" bash -c '
   for c in 0B3B2E 6B1F2A C9A227 F4EFE4; do
     grep -qi "$c" "$1" || { echo "missing #$c"; exit 1; }

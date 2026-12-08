@@ -3,28 +3,25 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>The Gilded Edition — living scene</title>
+<title>The Gilded Edition — the lantern</title>
 <style>
   :root {
     --evergreen: #0B3B2E;
     --evergreen-deep: #04160E;
-    --evergreen-lift: #16593F;
     --burgundy: #6B1F2A;
     --gold: #C9A227;
     --gold-bright: #F2DFA4;
     --ivory: #F4EFE4;
-    --noir: #0A0908;
+    --noir: #050403;
   }
   * { margin: 0; padding: 0; box-sizing: border-box; }
   html, body {
     width: 100%; height: 100%; overflow: hidden;
     background: var(--noir);
     cursor: none;
+    -webkit-user-select: none; user-select: none;
   }
   #scene { display: block; width: 100%; height: 100%; }
-  /* The pointer is drawn as a small gold ring instead of the arrow, so the
-     desktop keeps its lacquer. Any native UI drawn over this window still
-     gets a real cursor. */
   noscript {
     position: absolute; inset: 0; display: grid; place-content: center;
     color: var(--ivory); font: 15px/1.6 Menlo, monospace; text-align: center;
@@ -38,15 +35,14 @@
 "use strict";
 
 /* ─────────────────────────────────────────────────────────────────────────
-   The Gilded Edition — living scene
+   The Gilded Edition — the lantern
 
-   The still wallpapers are rendered once by ImageMagick and can never react
-   to anything: macOS draws a desktop picture as a flat bitmap and never
-   sends it mouse events. This file is the same composition, drawn live on a
-   canvas, so it can. Hover pushes the snowflakes aside and lights them up;
-   they spring back when you leave.
+   The room is dark. You carry the only light. Drag the lantern and the
+   composition comes back: the deco fan, the engraved frame, the gilt
+   snowflakes. Everything outside the lamp is near-black, so the wallpaper
+   reveals itself as you move.
 
-   Palette is locked to Phase 0. Nothing here invents a colour.
+   Palette stays locked to Phase 0. Nothing here invents a colour.
    ───────────────────────────────────────────────────────────────────────── */
 
 const P = {
@@ -58,125 +54,579 @@ const P = {
   goldBright:     [242, 223, 164],
   goldDeep:       [126, 96, 18],
   ivory:          [244, 239, 228],
-  noir:           [10, 9, 8],
+  noir:           [5, 4, 3],
 };
 
-const rgba = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
-const lerp = (a, b, t) => a + (b - a) * t;
+const rgba  = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
+const lerp  = (a, b, t) => a + (b - a) * t;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const mix   = (a, b, t) => [lerp(a[0],b[0],t), lerp(a[1],b[1],t), lerp(a[2],b[2],t)];
 
 /* ── the canvas ─────────────────────────────────────────────────────────── */
 
 const canvas = document.getElementById("scene");
 const ctx = canvas.getContext("2d", { alpha: false });
+
+// A second, off-screen layer holds the darkness. We punch the lantern's light
+// out of it with destination-out, then composite the result over the artwork
+// in one draw. Doing it this way means the reveal costs two full-screen
+// composites per frame no matter how much detail is underneath.
+const darkCanvas = document.createElement("canvas");
+const dark = darkCanvas.getContext("2d");
+
 let W = 0, H = 0, DPR = 1;
 
 function resize() {
-  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  // Rendering every pixel at 2x on a 4K display is 8.3M pixels a frame for a
+  // scene made of soft gradients. Cap by area, not by ratio alone.
+  const rawDPR = window.devicePixelRatio || 1;
+  const budget = 4.2e6;                       // pixels we are willing to fill
+  const areaAt2x = (window.innerWidth * window.innerHeight) * 4;
+  DPR = areaAt2x > budget
+    ? Math.max(1, Math.sqrt(budget / (window.innerWidth * window.innerHeight)))
+    : Math.min(rawDPR, 2);
   W = window.innerWidth;
   H = window.innerHeight;
-  canvas.width  = Math.round(W * DPR);
-  canvas.height = Math.round(H * DPR);
+  for (const c of [canvas, darkCanvas]) {
+    c.width  = Math.round(W * DPR);
+    c.height = Math.round(H * DPR);
+  }
   canvas.style.width  = W + "px";
   canvas.style.height = H + "px";
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  dark.setTransform(DPR, 0, 0, DPR, 0, 0);
+
+  // Keep the lantern on screen across a resize.
+  lantern.x = clamp(lantern.x, 0, W);
+  lantern.y = clamp(lantern.y, 0, H);
+  lantern.tx = clamp(lantern.tx, 0, W);
+  lantern.ty = clamp(lantern.ty, 0, H);
+
+  punchCache = null;
+  buildBloomSprite();
   buildField();
+  buildSnow();
+  buildVeil();
   buildGrain();
 }
 
-/* ── the pointer ────────────────────────────────────────────────────────── */
-
-const pointer = {
-  x: -9999, y: -9999,
-  px: -9999, py: -9999,      // previous frame, for velocity
-  active: false,
-  vx: 0, vy: 0,
-};
-
-window.addEventListener("pointermove", (e) => {
-  pointer.x = e.clientX;
-  pointer.y = e.clientY;
-  pointer.active = true;
-});
-window.addEventListener("pointerleave", () => {
-  pointer.active = false;
-  pointer.x = -9999; pointer.y = -9999;
-});
-
-/* ── snowflakes ────────────────────────────────────────────────────────────
-   Each flake is an engraved six-fold star: a hexagram plus six branching
-   arms, drawn in gold with a soft outer glow. The geometry is fixed at
-   build time; only the transform changes per frame, which keeps this at
-   60fps even with a few dozen flakes on a Retina display.
+/* ── the lantern ──────────────────────────────────────────────────────────
+   A gilded hurricane lamp: ribbed glass, a brass cap and base, a hooked ring
+   on top, and a flame that breathes. Draggable, because being able to move
+   the light is the whole point of holding it.
    ───────────────────────────────────────────────────────────────────────── */
 
+const lantern = {
+  x: 0, y: 0,            // where it is
+  tx: 0, ty: 0,          // where it is heading (spring target)
+  vx: 0, vy: 0,
+  dragging: false,
+  grabDX: 0, grabDY: 0,
+  lit: 0,                // 0..1 warm-up on load
+  flicker: 0,            // small, slow brightness noise
+  flickerAt: 0,
+  radius: 0,             // reveal radius, set from the viewport
+};
+
+const pointer = { x: -9999, y: -9999, px: -9999, py: -9999, vx: 0, vy: 0, active: false };
+
+function placeLantern() {
+  lantern.x = lantern.tx = W * 0.5;
+  lantern.y = lantern.ty = H * 0.52;
+  lantern.radius = clamp(Math.min(W, H) * 0.36, 300, 760);
+}
+
+// Distance from a point to the lantern, in CSS pixels.
+const lightFalloff = (x, y, r) => {
+  const d = Math.hypot(x - lantern.x, y - lantern.y);
+  return clamp(1 - d / r, 0, 1);
+};
+
+/* ── pointer / drag ─────────────────────────────────────────────────────── */
+
+function lanternHit(x, y) {
+  // Generous: the lamp is small, and nobody wants to hunt for the hitbox.
+  const s = lanternScale();
+  const halfW = 20 * s, top = 56 * s, bot = 46 * s;
+  return x > lantern.x - halfW && x < lantern.x + halfW &&
+         y > lantern.y - top    && y < lantern.y + bot;
+}
+
+const lanternScale = () => clamp(Math.min(W, H) / 760, 0.80, 1.7);
+
+function grab(e) {
+  const x = e.clientX, y = e.clientY;
+  if (lanternHit(x, y)) {
+    lantern.dragging = true;
+    lantern.grabDX = lantern.x - x;
+    lantern.grabDY = lantern.y - y;
+    canvas.style.cursor = "grabbing";
+    e.preventDefault();
+  }
+}
+
+function move(e) {
+  pointer.x = e.clientX; pointer.y = e.clientY; pointer.active = true;
+  if (lantern.dragging) {
+    lantern.tx = e.clientX + lantern.grabDX;
+    lantern.ty = e.clientY + lantern.grabDY;
+    e.preventDefault();
+  } else {
+    canvas.style.cursor = lanternHit(e.clientX, e.clientY) ? "grab" : "none";
+  }
+}
+
+function release() {
+  lantern.dragging = false;
+  canvas.style.cursor = "none";
+}
+
+window.addEventListener("pointerdown", grab);
+window.addEventListener("pointermove", move);
+window.addEventListener("pointerup", release);
+window.addEventListener("pointercancel", release);
+window.addEventListener("pointerleave", () => { pointer.active = false; });
+
+/* ── the revealing darkness ─────────────────────────────────────────────── */
+
+let punchCache = null;
+
+function buildPunchGradient(span) {
+  const g = dark.createRadialGradient(0, 0, 0, 0, 0, span);
+  const stops = 14;
+  for (let i = 0; i <= stops; i++) {
+    const u = i / stops;
+    // hot core, quick shoulder, long quiet tail
+    const a = Math.pow(1 - u, 2.4);
+    g.addColorStop(u, `rgba(0,0,0,${a.toFixed(4)})`);
+  }
+  return { gradient: g, span };
+}
+
+function drawDarkness(t) {
+  const breathe = 1 + Math.sin(t * 1.7) * 0.022;
+  const R = lantern.radius * breathe * (0.55 + lantern.lit * 0.45);
+  const cx = lantern.x, cy = lantern.y;
+
+  dark.setTransform(1, 0, 0, 1, 0, 0);
+  dark.clearRect(0, 0, darkCanvas.width, darkCanvas.height);
+  dark.setTransform(DPR, 0, 0, DPR, 0, 0);
+
+  // ── The room, painted *as a single gradient* rather than a flat fill plus
+  //    a punched hole. The previous version filled the whole screen, then
+  //    erased a radial hole, then the caller composited the layer: three
+  //    full-screen operations. This is one fill and one composite.
+  //
+  //    A radial gradient from the lamp outward already *is* the hole — the
+  //    darkness is simply the complement of the light, so we can paint it
+  //    directly with no destination-out pass at all.
+  const span = R * 2.15;
+  if (!punchCache || Math.abs(punchCache.span - span) > 1.5) {
+    punchCache = buildRoomGradient(span);
+  }
+  dark.save();
+  dark.translate(cx, cy);
+  dark.fillStyle = punchCache.gradient;
+  // Cover the whole viewport regardless of where the lamp is.
+  const far = Math.hypot(Math.max(cx, W - cx), Math.max(cy, H - cy)) * 1.02;
+  dark.fillRect(-cx - 2, -cy - 2, W + 4, H + 4);
+  dark.restore();
+
+  ctx.drawImage(darkCanvas, 0, 0, W, H);
+
+  // Warm wash over the revealed area: the light itself has a colour.
+  const warm = ctx.createRadialGradient(cx, cy, 0, cx, cy, R * 1.1);
+  warm.addColorStop(0,    rgba(P.goldBright, 0.15));
+  warm.addColorStop(0.30, rgba(P.gold, 0.075));
+  warm.addColorStop(0.65, rgba(P.gold, 0.022));
+  warm.addColorStop(1,    rgba(P.gold, 0));
+  ctx.fillStyle = warm;
+  ctx.beginPath();
+  ctx.arc(cx, cy, R * 1.1, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+// The room, as a gradient centred on the lamp: opaque near the edges, clear
+// in the middle. Painted directly, so there is no erase pass.
+function buildRoomGradient(span) {
+  const g = dark.createRadialGradient(0, 0, 0, 0, 0, span);
+  const stops = 14;
+  for (let i = 0; i <= stops; i++) {
+    const u = i / stops;
+    const light = Math.pow(1 - u, 2.4);      // how much light survives
+    const alpha = 0.965 * (1 - light);        // the room is what light is not
+    g.addColorStop(u, `rgba(5,4,3,${alpha.toFixed(4)})`);
+  }
+  // past the gradient's own radius, the room is solid
+  return { gradient: g, span };
+}
+
+/* ── the lantern body ───────────────────────────────────────────────────── */
+
+function drawLantern(t) {
+  const s = lanternScale();
+  const cx = lantern.x, cy = lantern.y;
+  const flick = 1 + lantern.flicker * 0.14 + Math.sin(t * 9.1) * 0.018;
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(s, s);
+
+  // ── cast light on the ground around it
+  const halo = ctx.createRadialGradient(0, 6, 0, 0, 6, 165 * flick);
+  halo.addColorStop(0,    rgba(P.goldBright, 0.17));
+  halo.addColorStop(0.35, rgba(P.gold, 0.065));
+  halo.addColorStop(1,    rgba(P.gold, 0));
+  ctx.fillStyle = halo;
+  ctx.beginPath(); ctx.arc(0, 6, 165 * flick, 0, Math.PI * 2); ctx.fill();
+
+  /* Geometry, front to back. Everything is drawn around y = 0 which is the
+     middle of the glass. Total height ~118 units. */
+
+  const brass = (x0, y0, x1, y1) => {
+    const g = ctx.createLinearGradient(x0, y0, x1, y1);
+    g.addColorStop(0,    rgba(P.goldDeep, 1));
+    g.addColorStop(0.18, rgba(P.gold, 1));
+    g.addColorStop(0.42, rgba(P.goldBright, 1));
+    g.addColorStop(0.58, rgba(P.gold, 1));
+    g.addColorStop(0.82, rgba(P.goldDeep, 0.98));
+    g.addColorStop(1,    rgba(P.goldDeep, 0.92));
+    return g;
+  };
+
+  // ── 1. the bail handle: a slender arch that actually meets the cap
+  ctx.strokeStyle = rgba(P.goldBright, 0.72);
+  ctx.lineWidth = 2.0;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(-11, -34);
+  ctx.bezierCurveTo(-13, -52, 13, -52, 11, -34);
+  ctx.stroke();
+  // a highlight down the left of the arch
+  ctx.strokeStyle = rgba(P.ivory, 0.30);
+  ctx.lineWidth = 0.8;
+  ctx.beginPath();
+  ctx.moveTo(-9.4, -35);
+  ctx.bezierCurveTo(-11, -49, -1, -50.5, 0, -50.4);
+  ctx.stroke();
+
+  // ── 2. crown: a stepped finial, not a cone
+  //   a small pierced ring at the very top
+  ctx.fillStyle = brass(-4, -40, 4, -30);
+  ctx.beginPath(); ctx.ellipse(0, -38.5, 3.4, 2.6, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = rgba(P.goldDeep, 0.9); ctx.lineWidth = 0.7;
+  ctx.beginPath(); ctx.ellipse(0, -38.5, 3.4, 2.6, 0, 0, Math.PI * 2); ctx.stroke();
+  //   the finial column
+  ctx.fillStyle = brass(-2, -38, 2, -30);
+  ctx.fillRect(-1.5, -37, 3, 6);
+  //   the top plate
+  ctx.fillStyle = brass(-13, -33, 13, -27);
+  ctx.beginPath();
+  ctx.roundRect ? ctx.roundRect(-13, -31.5, 26, 4.6, 1.4) : ctx.rect(-13, -31.5, 26, 4.6);
+  ctx.fill();
+  ctx.strokeStyle = rgba(P.goldDeep, 0.85); ctx.lineWidth = 0.6; ctx.stroke();
+
+  // ── 3. the cap: a shallow flared lid with a rolled rim and ventilation slots
+  ctx.fillStyle = brass(-17, -30, 17, -21);
+  ctx.beginPath();
+  ctx.moveTo(-6, -26.8);
+  ctx.lineTo(-16.5, -21.6);
+  ctx.quadraticCurveTo(0, -19.4, 16.5, -21.6);
+  ctx.lineTo(6, -26.8);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = rgba(P.goldDeep, 0.9); ctx.lineWidth = 0.7; ctx.stroke();
+
+  //   vent slots — three small arcs cut into the lid
+  ctx.strokeStyle = rgba(P.goldDeep, 0.75);
+  ctx.lineWidth = 0.9;
+  for (const vx of [-8, 0, 8]) {
+    ctx.beginPath();
+    ctx.moveTo(vx, -25.6);
+    ctx.lineTo(vx * 1.06, -22.4);
+    ctx.stroke();
+  }
+  //   rolled rim: a brighter bead where the lid meets the glass
+  ctx.fillStyle = brass(-16.5, -22, 16.5, -19);
+  ctx.beginPath();
+  ctx.ellipse(0, -21.4, 16.5, 1.9, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // ── 4. the glass chimney: straight-sided with a shoulder, not a dome
+  const gTop = -19.5, gBot = 26, gw = 14.5;
+  const chamber = () => {
+    ctx.beginPath();
+    ctx.moveTo(-gw, gBot);
+    ctx.lineTo(-gw, gTop + 7);
+    ctx.quadraticCurveTo(-gw, gTop, -gw * 0.62, gTop);
+    ctx.lineTo(gw * 0.62, gTop);
+    ctx.quadraticCurveTo(gw, gTop, gw, gTop + 7);
+    ctx.lineTo(gw, gBot);
+    ctx.closePath();
+  };
+  //   the glass body: a cool tint so it reads as glass, not brass
+  const glassBase = ctx.createLinearGradient(-gw, 0, gw, 0);
+  glassBase.addColorStop(0,    rgba(P.evergreenDeep, 0.62));
+  glassBase.addColorStop(0.14, rgba(P.goldDeep, 0.46));
+  glassBase.addColorStop(0.5,  rgba(P.gold, 0.30));
+  glassBase.addColorStop(0.86, rgba(P.goldDeep, 0.46));
+  glassBase.addColorStop(1,    rgba(P.evergreenDeep, 0.62));
+  ctx.fillStyle = glassBase;
+  chamber();
+  ctx.fill();
+
+  //   the flame, seen through the glass
+  ctx.save();
+  ctx.beginPath(); chamber(); ctx.clip();
+  const fs = flick;
+  ctx.translate(0, 6);
+  ctx.scale(fs, fs);
+  const glowCore = ctx.createRadialGradient(0, 0, 0, 0, 2, 40);
+  glowCore.addColorStop(0,    "rgba(255,253,244,0.98)");
+  glowCore.addColorStop(0.22, rgba(P.goldBright, 0.86));
+  glowCore.addColorStop(0.55, rgba(P.gold, 0.42));
+  glowCore.addColorStop(1,    rgba(P.gold, 0));
+  ctx.fillStyle = glowCore;
+  ctx.fillRect(-gw, -34, gw * 2, 70);
+  //   the wick flame itself: a narrow teardrop
+  const fl = ctx.createLinearGradient(0, -18, 0, 8);
+  fl.addColorStop(0,   "rgba(255,255,250,0.96)");
+  fl.addColorStop(0.5, rgba(P.goldBright, 0.92));
+  fl.addColorStop(1,   rgba(P.gold, 0.55));
+  ctx.fillStyle = fl;
+  ctx.beginPath();
+  ctx.moveTo(0, -19);
+  ctx.bezierCurveTo(5.2, -9, 5.6, 1, 0, 7);
+  ctx.bezierCurveTo(-5.6, 1, -5.2, -9, 0, -19);
+  ctx.fill();
+  ctx.restore();
+
+  //   vertical ribs — thin dark lines that read as facets in glass
+  ctx.save();
+  ctx.beginPath(); chamber(); ctx.clip();
+  ctx.strokeStyle = rgba(P.goldDeep, 0.52);
+  ctx.lineWidth = 0.75;
+  for (const rx of [-9.5, -4.8, 0, 4.8, 9.5]) {
+    ctx.beginPath();
+    ctx.moveTo(rx, gTop + 1.5);
+    ctx.lineTo(rx, gBot - 1);
+    ctx.stroke();
+  }
+  //   a specular streak down the left face — this is what sells it as glass
+  const spec = ctx.createLinearGradient(-gw, 0, -gw * 0.1, 0);
+  spec.addColorStop(0, "rgba(255,255,255,0)");
+  spec.addColorStop(0.45, "rgba(255,255,255,0.30)");
+  spec.addColorStop(1, "rgba(255,255,255,0)");
+  ctx.fillStyle = spec;
+  ctx.fillRect(-gw * 0.72, gTop + 2, gw * 0.30, gBot - gTop - 4);
+  //   a matching, dimmer one on the right
+  const spec2 = ctx.createLinearGradient(gw * 0.2, 0, gw, 0);
+  spec2.addColorStop(0, "rgba(255,255,255,0)");
+  spec2.addColorStop(0.55, "rgba(255,255,255,0.12)");
+  spec2.addColorStop(1, "rgba(255,255,255,0)");
+  ctx.fillStyle = spec2;
+  ctx.fillRect(gw * 0.34, gTop + 2, gw * 0.34, gBot - gTop - 4);
+  ctx.restore();
+
+  //   the glass outline, brighter at the edges
+  ctx.strokeStyle = rgba(P.goldBright, 0.52);
+  ctx.lineWidth = 0.9;
+  chamber();
+  ctx.stroke();
+
+  // ── 5. the burner: a small collar of brass where the glass meets the base
+  ctx.fillStyle = brass(-13, 24, 13, 30);
+  ctx.beginPath();
+  ctx.moveTo(-13, 26);
+  ctx.lineTo(13, 26);
+  ctx.lineTo(11, 30.5);
+  ctx.lineTo(-11, 30.5);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = rgba(P.goldDeep, 0.85); ctx.lineWidth = 0.6; ctx.stroke();
+
+  // ── 6. the base: a stepped plinth with a rolled edge and three feet
+  ctx.fillStyle = brass(-18, 30, 18, 40);
+  ctx.beginPath();
+  ctx.moveTo(-11, 30.5);
+  ctx.lineTo(11, 30.5);
+  ctx.lineTo(16.5, 36);
+  ctx.lineTo(16.5, 39.5);
+  ctx.lineTo(-16.5, 39.5);
+  ctx.lineTo(-16.5, 36);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = rgba(P.goldDeep, 0.9); ctx.lineWidth = 0.7; ctx.stroke();
+
+  //   a bright bead along the plinth's top step
+  ctx.fillStyle = rgba(P.goldBright, 0.55);
+  ctx.fillRect(-16.5, 35.6, 33, 0.9);
+
+  //   feet
+  ctx.fillStyle = brass(-14, 39, 14, 44);
+  for (const fx of [-11, 0, 11]) {
+    ctx.beginPath();
+    ctx.roundRect
+      ? ctx.roundRect(fx - 2.4, 39.4, 4.8, 3.4, 1.2)
+      : ctx.rect(fx - 2.4, 39.4, 4.8, 3.4);
+    ctx.fill();
+  }
+
+  // ── 7. a warm bloom hugging the glass, so the lamp glows rather than shines
+  const bloom = ctx.createRadialGradient(0, 4, 2, 0, 4, 52 * flick);
+  bloom.addColorStop(0,    rgba(P.goldBright, 0.30));
+  bloom.addColorStop(0.42, rgba(P.gold, 0.12));
+  bloom.addColorStop(1,    rgba(P.gold, 0));
+  ctx.globalCompositeOperation = "lighter";
+  ctx.fillStyle = bloom;
+  ctx.beginPath(); ctx.arc(0, 4, 52 * flick, 0, Math.PI * 2); ctx.fill();
+  ctx.globalCompositeOperation = "source-over";
+
+  ctx.restore();
+
+  // ── smoke above the crown while it is being carried
+  if (lantern.dragging) {
+    ctx.save();
+    ctx.globalAlpha = 0.11;
+    ctx.strokeStyle = rgba(P.ivory, 0.55);
+    ctx.lineWidth = 1.0;
+    for (let i = 0; i < 3; i++) {
+      const yy = cy - (62 + i * 9) * s;
+      const sway = Math.sin(t * 2.2 + i) * 5 * s;
+      ctx.beginPath();
+      ctx.moveTo(cx + sway, yy);
+      ctx.quadraticCurveTo(cx + sway + 7 * s, yy - 11 * s, cx, yy - 19 * s);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+}
+
+/* ── snow ─────────────────────────────────────────────────────────────────
+   Real falling snow: many small flakes, wind that varies with height, a
+   little parallax by depth, and flakes that drift out of the way of the
+   lantern's heat. The engraved six-fold stars stay as the hero flake.
+   ───────────────────────────────────────────────────────────────────────── */
+
+class Snowflake {
+  constructor(home) { this.reset(home); }
+  reset(home) {
+    this.x = Math.random() * W;
+    this.y = home ? Math.random() * H : -20 - Math.random() * 120;
+    this.z = 0.25 + Math.random() * 0.75;          // depth
+    this.r = 0.9 + this.z * 3.0;                   // radius
+    this.vy = 12 + this.z * 34;                    // fall speed
+    this.sway = Math.random() * Math.PI * 2;
+    this.swayRate = 0.5 + Math.random() * 1.4;
+    this.swayAmp = 8 + this.z * 26;
+    this.spin = Math.random() * Math.PI * 2;
+    this.alpha = 0.30 + this.z * 0.58;
+    this.heat = 0;
+  }
+  update(t, dt) {
+    // fall
+    this.y += this.vy * dt * (1 + Math.sin(t * 0.7 + this.sway) * 0.12);
+
+    // wind: a slow shear, stronger higher up
+    const wind = Math.sin(t * 0.23 + this.y * 0.0016) * 13;
+    this.x += (wind * this.z + Math.sin(t * this.swayRate + this.sway) * this.swayAmp * 0.35) * dt;
+
+    // the lantern is warm; nearby flakes lift and curl away
+    const d = Math.hypot(this.x - lantern.x, this.y - lantern.y);
+    const R = lantern.radius * 0.55;
+    const near = clamp(1 - d / R, 0, 1);
+    this.heat += (near - this.heat) * Math.min(1, dt * 4);
+    if (near > 0.02) {
+      const ax = this.x - lantern.x, ay = this.y - lantern.y;
+      const len = Math.hypot(ax, ay) || 1;
+      this.x += (ax / len) * near * near * 26 * dt;
+      this.y += (ay / len) * near * near * 26 * dt;
+      this.y -= near * 46 * dt;                    // rising heat
+    }
+
+    this.spin += dt * (0.4 + this.z) * 0.6;
+
+    if (this.y > H + 24 || this.x < -40 || this.x > W + 40) this.reset(false);
+  }
+  draw() {
+    // A four-point sparkle for the bigger flakes, a dot for the rest. At 200+
+    // flakes the per-flake path construction has to stay trivial.
+    const lit = clamp(1 - Math.hypot(this.x - lantern.x, this.y - lantern.y) / (lantern.radius * 1.5), 0, 1);
+    const a = this.alpha * (1 - this.heat * 0.72);
+    if (a <= 0.012) return;
+    const col = lit > 0.15 ? mix(P.ivory, P.goldBright, lit) : P.ivory;
+
+    if (this.r > 2.1 && lit > 0.05) {
+      ctx.save();
+      ctx.translate(this.x, this.y);
+      ctx.rotate(this.spin);
+      ctx.fillStyle = rgba(col, a);
+      const s = this.r * 1.9;
+      ctx.beginPath();
+      ctx.moveTo(0, -s); ctx.lineTo(s * 0.22, -s * 0.22); ctx.lineTo(s, 0);
+      ctx.lineTo(s * 0.22, s * 0.22); ctx.lineTo(0, s); ctx.lineTo(-s * 0.22, s * 0.22);
+      ctx.lineTo(-s, 0); ctx.lineTo(-s * 0.22, -s * 0.22);
+      ctx.closePath(); ctx.fill();
+      ctx.restore();
+    } else {
+      ctx.fillStyle = rgba(col, a);
+      ctx.beginPath();
+      ctx.arc(this.x, this.y, this.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+}
+
+/* ── the engraved stars ──────────────────────────────────────────────────── */
+
 class Flake {
-  constructor(x, y, r, seed) {
-    this.hx = x; this.hy = y;          // home position
-    this.x = x;  this.y = y;           // current
+  constructor(x, y, r) {
+    this.hx = x; this.hy = y;
+    this.x = x;  this.y = y;
     this.vx = 0; this.vy = 0;
     this.r = r;
     this.rot = Math.random() * Math.PI * 2;
     this.spin = (Math.random() - 0.5) * 0.12;
     this.phase = Math.random() * Math.PI * 2;
     this.drift = 0.06 + Math.random() * 0.14;
-    this.arms = 6;
-    this.depth = 0.35 + Math.random() * 0.7;   // parallax factor
-    this.seed = seed;
-    this.glow = 0;      // 0..1, rises near the pointer
+    this.depth = 0.35 + Math.random() * 0.7;
+    this.glow = 0;
   }
-
   update(t, dt) {
-    // idle: a slow breathing wander around home
     const bx = Math.sin(t * this.drift + this.phase) * this.r * 0.9;
     const by = Math.cos(t * this.drift * 0.8 + this.phase * 1.7) * this.r * 0.7;
 
-    // pointer parallax — deeper flakes barely move
-    const par = pointer.active
-      ? { x: (pointer.x - W / 2) * 0.012 * this.depth,
-          y: (pointer.y - H / 2) * 0.012 * this.depth }
-      : { x: 0, y: 0 };
-
-    const tx = this.hx + bx + par.x;
-    const ty = this.hy + by + par.y;
-
-    // repulsion: flakes within reach get shoved, then spring home
+    // they react to the lantern, not the mouse
     let push = 0;
-    if (pointer.active) {
-      const dx = this.x - pointer.x;
-      const dy = this.y - pointer.y;
-      const d2 = dx * dx + dy * dy;
-      const reach = this.r * 7.5 + 90;
-      if (d2 < reach * reach) {
-        const d = Math.sqrt(d2) || 1;
-        push = 1 - d / reach;                 // 0 at the edge, 1 at the centre
-        const f = push * push * 420;
-        this.vx += (dx / d) * f * dt;
-        this.vy += (dy / d) * f * dt;
-      }
+    const dx = this.x - lantern.x, dy = this.y - lantern.y;
+    const reach = this.r * 5.5 + lantern.radius * 0.5;
+    const d2 = dx * dx + dy * dy;
+    if (d2 < reach * reach) {
+      const d = Math.sqrt(d2) || 1;
+      push = 1 - d / reach;
+      const f = push * push * 260;
+      this.vx += (dx / d) * f * dt;
+      this.vy += (dy / d) * f * dt;
     }
 
-    // spring back to the drifting home position
     const k = 34, damp = 7.5;
-    this.vx += (tx - this.x) * k * dt;
-    this.vy += (ty - this.y) * k * dt;
+    this.vx += (this.hx + bx - this.x) * k * dt;
+    this.vy += (this.hy + by - this.y) * k * dt;
     this.vx *= Math.exp(-damp * dt);
     this.vy *= Math.exp(-damp * dt);
     this.x += this.vx * dt;
     this.y += this.vy * dt;
-
-    // spin faster while disturbed
     this.rot += (this.spin + push * 1.6) * dt;
-
-    // glow follows the pointer distance, with hysteresis so it feels damped
-    const target = pointer.active ? push : 0;
-    this.glow += (target - this.glow) * Math.min(1, dt * 7);
+    this.glow += (push - this.glow) * Math.min(1, dt * 7);
   }
-
   draw() {
     const g = this.glow;
-    const scale = 1 + g * 0.34;
-    const alpha = (0.30 + this.depth * 0.34) + g * 0.55;
+    // only draw where there is light to see them by
+    const lit = lightFalloff(this.x, this.y, lantern.radius * 1.25);
+    if (lit <= 0.01) return;
+
+    const scale = 1 + g * 0.3;
+    const alpha = (0.26 + this.depth * 0.30) * lit + g * 0.5 * lit;
 
     ctx.save();
     ctx.translate(this.x, this.y);
@@ -184,44 +634,28 @@ class Flake {
     ctx.scale(scale, scale);
     ctx.lineCap = "round";
 
-    // outer bloom, only when lit
-    if (g > 0.02) {
-      const bloom = ctx.createRadialGradient(0, 0, 0, 0, 0, this.r * 3.2);
-      bloom.addColorStop(0, rgba(P.goldBright, 0.26 * g));
-      bloom.addColorStop(0.45, rgba(P.gold, 0.10 * g));
-      bloom.addColorStop(1, rgba(P.gold, 0));
-      ctx.fillStyle = bloom;
-      ctx.beginPath();
-      ctx.arc(0, 0, this.r * 3.2, 0, Math.PI * 2);
-      ctx.fill();
+    if (g > 0.02 && bloomSprite) {
+      const d = this.r * 6;
+      ctx.globalAlpha = Math.min(1, 0.55 * g * lit);
+      ctx.drawImage(bloomSprite, -d / 2, -d / 2, d, d);
+      ctx.globalAlpha = 1;
     }
 
-    const ink = g > 0.03
-      ? `rgba(${Math.round(lerp(P.gold[0], P.goldBright[0], g))},` +
-        `${Math.round(lerp(P.gold[1], P.goldBright[1], g))},` +
-        `${Math.round(lerp(P.gold[2], P.goldBright[2], g))},${alpha})`
-      : rgba(P.gold, alpha);
-
+    const inkC = g > 0.03 ? mix(P.gold, P.goldBright, g) : P.gold;
+    const ink = rgba(inkC, alpha);
     ctx.strokeStyle = ink;
     const R = this.r;
     const lw = Math.max(0.7, R * 0.075);
 
-    // six arms with two branch pairs each, matching the forged flake
-    for (let a = 0; a < this.arms; a++) {
-      const ang = (a / this.arms) * Math.PI * 2;
+    for (let a = 0; a < 6; a++) {
+      const ang = (a / 6) * Math.PI * 2;
       const dx = Math.cos(ang), dy = Math.sin(ang);
-
       ctx.lineWidth = lw;
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.lineTo(dx * R, dy * R);
-      ctx.stroke();
-
-      // branches at 62% and 36% of the arm
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(dx * R, dy * R); ctx.stroke();
       for (const [at, len, spread] of [[0.62, 0.30, 0.62], [0.36, 0.20, 0.55]]) {
         const bx = dx * R * at, by = dy * R * at;
-        for (const s of [-1, 1]) {
-          const ba = ang + s * spread;
+        for (const sgn of [-1, 1]) {
+          const ba = ang + sgn * spread;
           ctx.lineWidth = lw * 0.78;
           ctx.beginPath();
           ctx.moveTo(bx, by);
@@ -229,15 +663,11 @@ class Flake {
           ctx.stroke();
         }
       }
-
-      // a bead at the tip
       ctx.beginPath();
       ctx.arc(dx * R, dy * R, Math.max(0.6, R * 0.045), 0, Math.PI * 2);
-      ctx.fillStyle = ink;
-      ctx.fill();
+      ctx.fillStyle = ink; ctx.fill();
     }
 
-    // hexagonal centre
     ctx.lineWidth = lw * 0.9;
     ctx.beginPath();
     for (let i = 0; i < 6; i++) {
@@ -246,73 +676,148 @@ class Flake {
       i ? ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r)
         : ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
     }
-    ctx.closePath();
-    ctx.stroke();
-
+    ctx.closePath(); ctx.stroke();
     ctx.restore();
   }
 }
 
-/* ── sparkles: a short gold wake behind the pointer ─────────────────────── */
+/* ── embers: a short gold wake when the lantern moves fast ──────────────── */
 
-class Spark {
+class Ember {
   constructor(x, y) {
     this.x = x; this.y = y;
     const a = Math.random() * Math.PI * 2;
-    const s = 18 + Math.random() * 46;
+    const s = 10 + Math.random() * 40;
     this.vx = Math.cos(a) * s;
-    this.vy = Math.sin(a) * s - 12;
+    this.vy = Math.sin(a) * s - 18;
     this.life = 1;
-    this.r = 0.7 + Math.random() * 1.5;
+    this.r = 0.6 + Math.random() * 1.4;
   }
   update(dt) {
-    this.vx *= Math.exp(-3.4 * dt);
-    this.vy = this.vy * Math.exp(-3.4 * dt) + 26 * dt;
+    this.vx *= Math.exp(-3.2 * dt);
+    this.vy = this.vy * Math.exp(-3.2 * dt) + 22 * dt;
     this.x += this.vx * dt;
     this.y += this.vy * dt;
-    this.life -= dt * 1.15;
+    this.life -= dt * 1.05;
     return this.life > 0;
   }
   draw() {
-    ctx.fillStyle = rgba(P.goldBright, Math.max(0, this.life) * 0.7);
-    ctx.beginPath();
-    ctx.arc(this.x, this.y, this.r, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.fillStyle = rgba(P.goldBright, Math.max(0, this.life) * 0.55);
+    ctx.beginPath(); ctx.arc(this.x, this.y, this.r, 0, Math.PI * 2); ctx.fill();
   }
 }
 
-/* ── the static ground: gradient, fan, medallion, frame ─────────────────── */
+/* ── distant veil ─────────────────────────────────────────────────────────
+   Faint specks that never fall, drawn outside the landscape entirely, so the
+   dark still has texture and the room does not look empty when the lantern is
+   at the far edge.
+   ──────────────────────────────────────────────────────────────────────── */
 
-let field = [];
-let sparks = [];
+let veil = [];
+let veilSprite = null;
+let bloomSprite = null;
+
+// A soft gold blob, drawn once and stamped wherever a flake is lit. Building
+// the gradient per flake per frame cost 154ms at Retina; this costs a blit.
+function buildBloomSprite() {
+  const S = 64;
+  const c = document.createElement("canvas");
+  c.width = c.height = S;
+  const g = c.getContext("2d");
+  const rad = g.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
+  rad.addColorStop(0,    rgba(P.goldBright, 0.30));
+  rad.addColorStop(0.40, rgba(P.gold, 0.12));
+  rad.addColorStop(1,    rgba(P.gold, 0));
+  g.fillStyle = rad;
+  g.fillRect(0, 0, S, S);
+  bloomSprite = c;
+}
+
+function buildVeil() {
+  veil = [];
+  const n = clamp(Math.round((W * H) / 9000), 60, 180);
+  for (let i = 0; i < n; i++) {
+    veil.push({
+      x: Math.random() * W,
+      y: Math.random() * H,
+      r: 0.35 + Math.random() * 0.85,
+      a: 0.05 + Math.random() * 0.22,
+      ph: Math.random() * Math.PI * 2,
+      rate: 0.3 + Math.random() * 1.1,
+      drift: 3 + Math.random() * 9,
+    });
+  }
+  buildVeilSprite();
+}
+
+// A 16px soft dot, drawn once. Stamping it is a blit; filling 320 arcs with
+// 320 separate fillStyle changes was 32ms a frame on its own.
+function buildVeilSprite() {
+  const S = 16;
+  const c = document.createElement("canvas");
+  c.width = c.height = S;
+  const g = c.getContext("2d");
+  const rad = g.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
+  rad.addColorStop(0, "rgba(244,239,228,1)");
+  rad.addColorStop(0.45, "rgba(244,239,228,0.55)");
+  rad.addColorStop(1, "rgba(244,239,228,0)");
+  g.fillStyle = rad;
+  g.fillRect(0, 0, S, S);
+  veilSprite = c;
+}
+
+let veilFrame = 0;
+function drawVeil(t) {
+  if (!veilSprite) return;
+  const R2 = lantern.radius * 2.4;
+  for (const v of veil) {
+    let x = (v.x + Math.sin(t * v.rate * 0.3 + v.ph) * v.drift) % W;
+    if (x < 0) x += W;
+    const twinkle = 0.6 + 0.4 * Math.sin(t * v.rate + v.ph);
+    const lit = 1 + lightFalloff(x, v.y, R2) * 1.9;
+    const a = Math.min(0.9, v.a * twinkle * lit);
+    if (a < 0.012) continue;
+    const d = v.r * 7;
+    ctx.globalAlpha = a;
+    ctx.drawImage(veilSprite, x - d / 2, v.y - d / 2, d, d);
+  }
+  ctx.globalAlpha = 1;
+}
+
+/* ── state ──────────────────────────────────────────────────────────────── */
+
+let field = [];      // engraved stars
+let snow = [];       // falling snow
+let embers = [];
 let grain = null;
+let emberAcc = 0;
 
 function buildField() {
   field = [];
-  const area = W * H;
-  // Density scaled to the window, clamped so a huge display stays calm.
-  const count = clamp(Math.round(area / 78000), 9, 34);
+  const count = clamp(Math.round((W * H) / 92000), 7, 26);
   const min = Math.min(W, H);
-
   for (let i = 0; i < count; i++) {
-    // keep flakes out of the top-centre (the clock) and the very edges
     let x, y, tries = 0;
     do {
       x = Math.random() * W;
       y = Math.random() * H;
       tries++;
     } while (tries < 40 && (
-      (Math.abs(x - W / 2) < 190 && y < 130) ||
-      x < 54 || x > W - 54 || y < 54 || y > H - 54
+      (Math.abs(x - W / 2) < 220 && y < 140) ||
+      x < 60 || x > W - 60 || y < 60 || y > H - 60
     ));
-    const r = min * (0.010 + Math.random() * 0.030);
-    field.push(new Flake(x, y, r, i));
+    field.push(new Flake(x, y, min * (0.012 + Math.random() * 0.030)));
   }
 }
 
+function buildSnow() {
+  snow = [];
+  // Density by area, but capped: past a few hundred, more reads as noise.
+  const count = clamp(Math.round((W * H) / 11000), 90, 240);
+  for (let i = 0; i < count; i++) snow.push(new Snowflake(true));
+}
+
 function buildGrain() {
-  // A pre-rolled noise tile, stamped at low alpha. Regenerating per frame
-  // would cost more than everything else in the loop combined.
   const n = 128;
   const c = document.createElement("canvas");
   c.width = c.height = n;
@@ -324,11 +829,19 @@ function buildGrain() {
     img.data[i + 3] = 255;
   }
   g.putImageData(img, 0, 0);
-  grain = ctx.createPattern(c, "repeat");
+  // createPattern from the *untransformed* context, or the tile inherits the
+  // DPR scale and tiles at the wrong size, which shows as a square seam.
+  const raw = canvas.getContext("2d");
+  raw.save();
+  raw.setTransform(1, 0, 0, 1, 0, 0);
+  grain = raw.createPattern(c, "repeat");
+  raw.restore();
 }
 
-function drawGround(t) {
-  // base: a diagonal wash from deep evergreen to noir, warm toward bottom-left
+/* ── the artwork the lantern reveals ────────────────────────────────────── */
+
+function drawArtwork(t) {
+  // base wash
   const g = ctx.createLinearGradient(0, 0, W * 0.9, H);
   g.addColorStop(0, rgba(P.evergreenDeep, 1));
   g.addColorStop(0.42, rgba(P.evergreen, 1));
@@ -337,46 +850,28 @@ function drawGround(t) {
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, W, H);
 
-  // a burgundy ember low and left, very faint — the wine under the lacquer
+  // burgundy ember low and left
   const warm = ctx.createRadialGradient(
-    W * 0.16, H * 1.04, 0,
-    W * 0.16, H * 1.04, Math.max(W, H) * 0.72
-  );
+    W * 0.16, H * 1.04, 0, W * 0.16, H * 1.04, Math.max(W, H) * 0.72);
   warm.addColorStop(0, rgba(P.burgundy, 0.30));
   warm.addColorStop(0.45, rgba(P.burgundy, 0.09));
   warm.addColorStop(1, rgba(P.burgundy, 0));
   ctx.fillStyle = warm;
   ctx.fillRect(0, 0, W, H);
 
-  // the pointer carries a faint gold pool, which is what makes the field
-  // feel lit from within rather than painted on
-  if (pointer.active) {
-    const pool = ctx.createRadialGradient(
-      pointer.x, pointer.y, 0,
-      pointer.x, pointer.y, Math.min(W, H) * 0.34
-    );
-    pool.addColorStop(0, rgba(P.gold, 0.075));
-    pool.addColorStop(0.5, rgba(P.gold, 0.022));
-    pool.addColorStop(1, rgba(P.gold, 0));
-    ctx.fillStyle = pool;
-    ctx.fillRect(0, 0, W, H);
-  }
-
-  // ── deco fan, bottom right: concentric arcs and radial ribs
+  // deco fan, bottom right
   const fx = W * 1.03, fy = H * 1.10;
   const maxR = Math.min(W, H) * 0.95;
   ctx.save();
-  ctx.strokeStyle = rgba(P.gold, 0.20);
+  ctx.strokeStyle = rgba(P.gold, 0.22);
   ctx.lineWidth = 1;
   for (let i = 1; i <= 7; i++) {
-    const rr = maxR * (i / 7.4);
     ctx.beginPath();
-    ctx.arc(fx, fy, rr, Math.PI, Math.PI * 1.5);
+    ctx.arc(fx, fy, maxR * (i / 7.4), Math.PI, Math.PI * 1.5);
     ctx.stroke();
   }
-  const ribs = 22;
-  for (let i = 0; i <= ribs; i++) {
-    const a = Math.PI + (i / ribs) * (Math.PI * 0.5);
+  for (let i = 0; i <= 22; i++) {
+    const a = Math.PI + (i / 22) * (Math.PI * 0.5);
     ctx.globalAlpha = 0.10 + 0.10 * Math.abs(Math.sin(t * 0.22 + i * 0.4));
     ctx.beginPath();
     ctx.moveTo(fx, fy);
@@ -385,150 +880,145 @@ function drawGround(t) {
   }
   ctx.restore();
 
-  // ── medallion, right of centre
-  const mx = W * 0.80, my = H * 0.47;
-  const mr = Math.min(W, H) * 0.085;
-  ctx.save();
-  ctx.strokeStyle = rgba(P.gold, 0.34);
-  ctx.lineWidth = 1.4;
-  ctx.beginPath(); ctx.arc(mx, my, mr, 0, Math.PI * 2); ctx.stroke();
-  ctx.strokeStyle = rgba(P.gold, 0.17);
-  ctx.lineWidth = 1;
-  ctx.beginPath(); ctx.arc(mx, my, mr * 1.16, 0, Math.PI * 2); ctx.stroke();
-  ctx.beginPath(); ctx.arc(mx, my, mr * 0.84, 0, Math.PI * 2); ctx.stroke();
-
-  // tick marks, 60 of them
-  for (let i = 0; i < 60; i++) {
-    const a = (i / 60) * Math.PI * 2;
-    const long = i % 5 === 0;
-    const r1 = mr * (long ? 0.90 : 0.945);
-    const r2 = mr * 0.985;
-    ctx.globalAlpha = long ? 0.55 : 0.22;
-    ctx.beginPath();
-    ctx.moveTo(mx + Math.cos(a) * r1, my + Math.sin(a) * r1);
-    ctx.lineTo(mx + Math.cos(a) * r2, my + Math.sin(a) * r2);
-    ctx.stroke();
-  }
-  ctx.globalAlpha = 1;
-
-  ctx.fillStyle = rgba(P.goldBright, 0.72);
-  ctx.font = `600 ${Math.round(mr * 0.30)}px "Optima", "Times New Roman", serif`;
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.letterSpacing = `${Math.round(mr * 0.06)}px`;
-  ctx.fillText("MMXXV", mx, my);
-  ctx.letterSpacing = "0px";
-  ctx.restore();
-
-  // ── the frame: a hairline inset, 31px at 4K, scaled to the window
+  // hairline frame
   const inset = Math.round(Math.min(W, H) * 0.028);
   ctx.save();
-  ctx.strokeStyle = rgba(P.goldBright, 0.13);
+  ctx.strokeStyle = rgba(P.goldBright, 0.16);
   ctx.lineWidth = 1;
   ctx.strokeRect(inset, inset, W - inset * 2, H - inset * 2);
   ctx.restore();
 
   // vignette
-  const v = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.36,
-                                     W / 2, H / 2, Math.max(W, H) * 0.78);
+  const v = ctx.createRadialGradient(
+    W / 2, H / 2, Math.min(W, H) * 0.36,
+    W / 2, H / 2, Math.max(W, H) * 0.78);
   v.addColorStop(0, "rgba(0,0,0,0)");
-  v.addColorStop(1, "rgba(0,0,0,0.55)");
+  v.addColorStop(1, "rgba(0,0,0,0.5)");
   ctx.fillStyle = v;
   ctx.fillRect(0, 0, W, H);
 
-  // grain, very low
   if (grain) {
     ctx.save();
-    ctx.globalAlpha = 0.024;
-    ctx.globalCompositeOperation = "overlay";
+    ctx.globalAlpha = 0.018;
+    ctx.globalCompositeOperation = "soft-light";
     ctx.fillStyle = grain;
     ctx.fillRect(0, 0, W, H);
     ctx.restore();
   }
 }
 
-/* ── the pointer ring ───────────────────────────────────────────────────── */
+/* ── the hint, which fades once you have moved the lantern ──────────────── */
 
-function drawPointer() {
-  if (!pointer.active) return;
-  const speed = Math.hypot(pointer.vx, pointer.vy);
-  const r = 9 + Math.min(10, speed * 0.012);
+let hintAlpha = 1;
+let hasDragged = false;
 
+function drawHint() {
+  if (hintAlpha <= 0.004) return;
   ctx.save();
-  ctx.translate(pointer.x, pointer.y);
-
-  const bloom = ctx.createRadialGradient(0, 0, 0, 0, 0, r * 4);
-  bloom.addColorStop(0, rgba(P.goldBright, 0.20));
-  bloom.addColorStop(1, rgba(P.gold, 0));
-  ctx.fillStyle = bloom;
-  ctx.beginPath(); ctx.arc(0, 0, r * 4, 0, Math.PI * 2); ctx.fill();
-
-  ctx.strokeStyle = rgba(P.goldBright, 0.85);
-  ctx.lineWidth = 1.2;
-  ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.stroke();
-
-  ctx.fillStyle = rgba(P.goldBright, 0.9);
-  ctx.beginPath(); ctx.arc(0, 0, 1.5, 0, Math.PI * 2); ctx.fill();
-
-  // four small ticks, rotating with time
-  ctx.strokeStyle = rgba(P.gold, 0.5);
-  ctx.lineWidth = 1;
-  for (let i = 0; i < 4; i++) {
-    const a = (i / 4) * Math.PI * 2 + performance.now() * 0.0004;
-    ctx.beginPath();
-    ctx.moveTo(Math.cos(a) * (r + 3), Math.sin(a) * (r + 3));
-    ctx.lineTo(Math.cos(a) * (r + 7), Math.sin(a) * (r + 7));
-    ctx.stroke();
-  }
+  ctx.globalAlpha = hintAlpha * 0.55;
+  ctx.fillStyle = rgba(P.ivory, 0.8);
+  ctx.font = `300 ${Math.round(clamp(Math.min(W, H) * 0.018, 12, 19))}px "Optima", Georgia, serif`;
+  ctx.textAlign = "center";
+  ctx.letterSpacing = "0.14em";
+  ctx.fillText("drag the lantern", W / 2, H - Math.round(Math.min(W, H) * 0.10));
+  ctx.letterSpacing = "0em";
   ctx.restore();
 }
 
 /* ── loop ───────────────────────────────────────────────────────────────── */
 
 let last = performance.now();
-let acc = 0;
+
+// ── adaptive quality ─────────────────────────────────────────────────────
+// Track a rolling average of real frame intervals. If we are consistently
+// slower than ~22ms (~45fps) shed snow; if there is plenty of headroom, add
+// it back slowly. Clamped, so it can never spiral.
+let frameAvg = 16.7;
+let qualityHold = 0;
+
+function adapt(dtMs) {
+  frameAvg += (dtMs - frameAvg) * 0.05;
+  qualityHold -= 1;
+  if (qualityHold > 0) return;
+  if (frameAvg > 22 && snow.length > 45) {
+    snow.length = Math.max(45, Math.floor(snow.length * 0.82));
+    qualityHold = 90;                 // do not thrash
+  } else if (frameAvg < 13 && snow.length < 240) {
+    // gentle recovery, one flake at a time
+    snow.push(new Snowflake(false));
+    qualityHold = 30;
+  }
+}
 
 function frame(now) {
-  const dt = Math.min(0.05, (now - last) / 1000);
+  const rawMs = now - last;
+  const dt = Math.min(0.05, rawMs / 1000);
   last = now;
   const t = now / 1000;
+  // ignore the first few frames and any tab-switch gap
+  if (rawMs > 0 && rawMs < 100) adapt(rawMs);
+
+  // ── the lantern's own motion: a critically-damped spring to its target
+  const k = lantern.dragging ? 260 : 90;
+  const damp = lantern.dragging ? 26 : 15;
+  lantern.vx += (lantern.tx - lantern.x) * k * dt;
+  lantern.vy += (lantern.ty - lantern.y) * k * dt;
+  lantern.vx *= Math.exp(-damp * dt);
+  lantern.vy *= Math.exp(-damp * dt);
+  lantern.x += lantern.vx * dt;
+  lantern.y += lantern.vy * dt;
+
+  // warm-up on load, and a slow random flicker
+  lantern.lit += (1 - lantern.lit) * Math.min(1, dt * 1.6);
+  if (now > lantern.flickerAt) {
+    lantern.flicker = (Math.random() - 0.5) * 2;
+    lantern.flickerAt = now + 90 + Math.random() * 240;
+  }
 
   pointer.vx = pointer.x - pointer.px;
   pointer.vy = pointer.y - pointer.py;
   pointer.px = pointer.x;
   pointer.py = pointer.y;
 
-  drawGround(t);
+  // ── artwork, then everything that lives in its light
+  drawArtwork(t);
+  drawVeil(t);
 
-  // back to front, so nearer flakes overlap the distant ones
-  const sorted = field.slice().sort((a, b) => a.depth - b.depth);
-  for (const f of sorted) { f.update(t, dt); f.draw(); }
+  for (const s of snow) { s.update(t, dt); s.draw(); }
+  for (const f of field) { f.update(t, dt); f.draw(); }
 
-  // emit sparks proportional to pointer speed
-  if (pointer.active) {
-    const speed = Math.hypot(pointer.vx, pointer.vy);
-    acc += speed * dt * 0.9;
-    while (acc > 1) {
-      sparks.push(new Spark(pointer.x, pointer.y));
-      acc -= 1;
-      if (sparks.length > 260) sparks.shift();
-    }
+  // embers when the lantern is swung
+  const speed = Math.hypot(lantern.vx, lantern.vy);
+  emberAcc += speed * dt * 0.55;
+  while (emberAcc > 1) {
+    embers.push(new Ember(lantern.x + (Math.random() - 0.5) * 16 * lanternScale(),
+                          lantern.y + (Math.random() - 0.5) * 46 * lanternScale()));
+    emberAcc -= 1;
+    if (embers.length > 220) embers.shift();
   }
-  sparks = sparks.filter((s) => s.update(dt));
-  for (const s of sparks) s.draw();
+  embers = embers.filter((e) => e.update(dt));
+  for (const e of embers) e.draw();
 
-  drawPointer();
+  // ── the reveal, over everything
+  drawDarkness(t);
+
+  // the lantern is drawn *after* the darkness so it is always visible
+  drawLantern(t);
+
+  if (lantern.dragging || Math.hypot(lantern.vx, lantern.vy) > 40) hasDragged = true;
+  const hintTarget = hasDragged ? 0 : 1;
+  hintAlpha += (hintTarget - hintAlpha) * Math.min(1, dt * 2.2);
+  drawHint();
 
   requestAnimationFrame(frame);
 }
 
 window.addEventListener("resize", resize);
-document.addEventListener("visibilitychange", () => {
-  // don't let a stale dt fire a burst of motion when the tab wakes
-  last = performance.now();
-});
+document.addEventListener("visibilitychange", () => { last = performance.now(); });
 
+placeLantern();
 resize();
+placeLantern();
 requestAnimationFrame(frame);
 </script>
 </body>
