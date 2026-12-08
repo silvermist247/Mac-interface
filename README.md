@@ -12,7 +12,7 @@ Gold       #C9A227      Ivory     #F4EFE4
 ## → [gilded-theme/](gilded-theme/)
 
 ```bash
-git clone https://github.com/silvermist247/Mac-interface.git
+git clone --branch arena/020af178-mac-interface https://github.com/silvermist247/Mac-interface.git
 cd Mac-interface/gilded-theme
 ./bin/gilded install
 ```

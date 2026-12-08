@@ -42,7 +42,7 @@ ten icons, eight folder arts and three bells. You do **not** need to render
 anything to use the theme.
 
 ```bash
-git clone https://github.com/silvermist247/Mac-interface.git
+git clone --branch arena/020af178-mac-interface https://github.com/silvermist247/Mac-interface.git
 cd Mac-interface/gilded-theme
 ./bin/gilded install              # nine phases, asks before each
 ```
