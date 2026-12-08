@@ -329,6 +329,38 @@ t "an art-less checkout still forges what it can" bash -c "
   case \$out in *'ImageMagick not found'*) ;; *) echo 'no warning about the missing forge'; exit 1 ;; esac
   case \$out in *'synthesise bell alerts'*) exit 0 ;; *) echo 'skipped the bells too'; exit 1 ;; esac"
 
+t "wallpaper prefers System Events over the dead legacy key" bash -c '
+  # The legacy com.apple.desktop key is ignored by macOS 14+. If the script
+  # reverts to writing it first, the desktop silently never changes.
+  W="$1"
+  grep -q "osascript_set_picture" "$W" || exit 1
+  a=$(grep -n "osascript_set_picture \"\$img\"" "$W" | head -1 | cut -d: -f1)
+  b=$(grep -n "com.apple.desktop Background" "$W" | grep -v "^8[0-9]:" | head -1 | cut -d: -f1)
+  [[ -n "$a" && -n "$b" ]] || { echo "missing: a=$a b=$b"; exit 1; }
+  # the osascript attempt must come before the FIRST legacy write, wherever it is
+  first_write=$(grep -n "defaults write com.apple.desktop Background" "$W" | head -1 | cut -d: -f1)
+  [[ -n "$first_write" ]] || exit 1
+  [[ "$a" -lt "$first_write" ]] || { echo "osascript=$a legacy_write=$first_write"; exit 1; }
+' _ "$ROOT/scripts/gilded-wallpaper.sh"
+
+t "wallpaper diagnose reports when the theme is not on screen" bash -c '
+  export HOME=$(mktemp -d) FAKE_DEFAULTS=$(mktemp -d)
+  export PATH="$1/bin:$PATH"
+  printf "%s\n" "#!/bin/sh" "case \"\$*\" in *\"count desktops\"*) echo 1 ;; *\"picture of desktop\"*) echo \"/System/Library/Desktop Pictures/Sequoia.heic\" ;; esac" "exit 0" > "$1/bin/osascript"
+  chmod +x "$1/bin/osascript"
+  out=$("$2" diagnose 2>&1)
+  case $out in *"NOT the theme"*) exit 0 ;; *) echo "$out"; exit 1 ;; esac
+' _ "$SANDBOX" "$ROOT/scripts/gilded-wallpaper.sh"
+
+t "wallpaper diagnose passes when the theme IS on screen" bash -c '
+  export HOME=$(mktemp -d) FAKE_DEFAULTS=$(mktemp -d)
+  export PATH="$1/bin:$PATH"
+  printf "%s\n" "#!/bin/sh" "case \"\$*\" in *\"count desktops\"*) echo 1 ;; *\"picture of desktop\"*) echo \"$3\" ;; esac" "exit 0" > "$1/bin/osascript"
+  chmod +x "$1/bin/osascript"
+  out=$("$2" diagnose 2>&1)
+  case $out in *"the theme is on screen"*) exit 0 ;; *) echo "$out"; exit 1 ;; esac
+' _ "$SANDBOX" "$ROOT/scripts/gilded-wallpaper.sh" "$ROOT/wallpapers/gilded-evergreen-4k.jpg"
+
 t "install.sh accepts --force" bash -c "
   out=\$('$ROOT/install.sh' --force --dry-run 2>&1)
   case \$out in *'unknown argument'*) exit 1 ;; *) exit 0 ;; esac"

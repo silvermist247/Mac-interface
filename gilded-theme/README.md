@@ -65,6 +65,10 @@ brew install imagemagick
 
 Without it, the installer uses the art already in the repo and says so.
 
+**Nothing looks different after installing?** Run `./bin/gilded wallpaper diagnose`.
+The theme is mostly the wallpaper; if that did not land, everything else is
+easy to miss. See [RUNBOOK → I don't see much of a change](docs/RUNBOOK.md#i-dont-see-much-of-a-change).
+
 Stuck on a `git` error, or `./bin/gilded: no such file or directory`?
 See [docs/RUNBOOK.md → If the clone goes wrong](docs/RUNBOOK.md#if-the-clone-goes-wrong).
 

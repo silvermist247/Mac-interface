@@ -365,6 +365,55 @@ Each of those is listed with its own undo in `docs/REVERT.md`.
 
 ---
 
+## "I don't see much of a change"
+
+Honest answer first: **most of this theme is the wallpaper.** If the desktop
+did not change, the install looks like it did almost nothing — the accent is
+subtle, the highlight only shows when you select something, and the Dock
+autohides.
+
+So check the wallpaper before judging anything else:
+
+```bash
+./bin/gilded wallpaper diagnose
+```
+
+It reports four things: whether System Events is reachable, whether the
+Sonoma store exists, what the legacy key says, and **what is actually on
+screen right now**. If the last line says `NOT the theme`, the other three
+are context, not comfort.
+
+### The most likely cause: a permission dialog you never saw
+
+Setting the wallpaper uses AppleScript to drive System Events, which needs
+Automation permission the first time. If you were not watching the screen —
+or you clicked *Don't Allow* — the command exits cleanly and changes nothing.
+macOS fails silently here. Turn it on:
+
+**System Settings → Privacy & Security → Automation → your terminal → enable
+System Events**, then:
+
+```bash
+./bin/gilded wallpaper set evergreen
+```
+
+### Everything else is genuinely subtle
+
+| Change | How to actually see it |
+|---|---|
+| Gold highlight | select a file name in Finder, or drag across text in TextEdit |
+| System green accent | open a dialog with a default button — it is the button fill |
+| Hidden Dock | move the mouse to the bottom edge; it slides up |
+| Solid chrome | look at the menu bar against the wallpaper — no blur |
+| Bells | System Settings → Sound → Alert sound → *Gilded Bell* |
+| Terminal profile | open a **new** Terminal window (existing ones keep theirs) |
+| Countdown | install xbar, then `./bin/gilded countdown` to check it is linked |
+
+You will not see: a redrawn desktop widget, a restyled Safari window, or a
+new menu bar. macOS does not expose those and the theme does not pretend to.
+
+---
+
 ## If the clone goes wrong
 
 Two failure modes account for almost every stuck install. Both are `git`

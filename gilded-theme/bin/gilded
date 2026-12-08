@@ -16,6 +16,7 @@
 #    gilded festive      dress for the evening (Focus, playlist, lights)
 #    gilded retire       put the evening away
 #    gilded countdown    print the days, and where the menu-bar plugin is
+#    gilded diagnose     is the wallpaper actually on screen? why not?
 #    gilded revert       the Holiday Return Policy — undo everything
 #    gilded doctor       check this Mac can run all of it
 #
@@ -83,6 +84,16 @@ cmd_status() {
   # what a dressed Mac looks like, and nothing else in the theme is as visible.
   if [[ ${highlight:-} == 0.7882* || ${highlight:-} == *Gold* ]]; then
     printf '\n   %s\n' "$(gild_gold 'the skin is on.')"
+    # Configured is not the same as visible. If the wallpaper never took, the
+    # desktop is the first thing a person looks at, so check it and say so.
+    local cur_wall
+    cur_wall=$(defaults read com.apple.desktop Background 2>/dev/null | grep -oE '/[^"]+gilded[^"]*\.(jpg|png)' | head -1)
+    if [[ -n $cur_wall ]]; then
+      printf '   %s\n' "$(gild_dim 'wallpaper      gilded')"
+    else
+      printf '   %s %s\n' "$(gild_dim 'wallpaper      not verified.')" \
+        "$(gild_dim 'run: gilded diagnose')"
+    fi
   else
     printf '\n   %s %s\n' "$(gild_dim 'the skin is off.')" \
       "$(gild_dim 'the art is still here; run ./install.sh --no-assets to dress again.')"
@@ -223,6 +234,7 @@ case "$verb" in
   assets)            exec "$ROOT/scripts/gilded-assets.sh" "$@" ;;
   chrome)            exec "$ROOT/scripts/gilded-chrome.sh" "$@" ;;
   wallpaper|wall)    exec "$ROOT/scripts/gilded-wallpaper.sh" "$@" ;;
+  diagnose|diag)     exec "$ROOT/scripts/gilded-wallpaper.sh" diagnose ;;
   daypart)           exec "$ROOT/scripts/gilded-wallpaper.sh" daypart "$@" ;;
   festive)           exec "$ROOT/scripts/gilded-ritual.sh" "${1:-festive}" ;;
   retire)            exec "$ROOT/scripts/gilded-ritual.sh" retire ;;

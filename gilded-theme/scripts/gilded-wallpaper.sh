@@ -10,6 +10,7 @@
 #    ./scripts/gilded-wallpaper.sh lock  evergreen|burgundy|ivory
 #    ./scripts/gilded-wallpaper.sh daypart on|off
 #    ./scripts/gilded-wallpaper.sh status
+#    ./scripts/gilded-wallpaper.sh diagnose   # why is my desktop still blue?
 #
 #  How the desktop picture is set matters:
 #    * macOS 14+ keeps per-Space, per-display wallpaper state in a database.
@@ -46,40 +47,92 @@ require_still() {
   printf '%s\n' "$p"
 }
 
+# Set the desktop picture. Four mechanisms, in descending order of how much of
+# the screen they actually change. The first is the only one that works on a
+# stock macOS 14+; the rest are fallbacks for older releases and for Macs where
+# Automation permission was never granted.
+#
+#   1. osascript -> System Events -> every desktop          (works, needs TCC)
+#   2. com.apple.wallpaper Store/Index.plist                (macOS 14+, private)
+#   3. com.apple.desktop Background                         (legacy, <= 13)
+#   4. Finder desktop picture                               (main display only)
+#
+# This order matters. The previous version led with (3), which macOS 14 no
+# longer reads — the command succeeded, wrote a key nothing consults, and the
+# wallpaper never changed. That is the "I don't see much of a change" bug.
+osascript_set_picture() { # osascript_set_picture <abs-path> → 0 if accepted
+  local img="$1"
+  osascript >/dev/null 2>&1 <<APPLESCRIPT
+tell application "System Events"
+  tell every desktop
+    set picture to "${img}"
+  end tell
+end tell
+APPLESCRIPT
+}
+
 set_desktop_picture() { # set_desktop_picture <abs-path>
   local img="$1"
   [[ -f $img ]] || die "no such image: $img"
-  # journal the picture paths this Mac was using, once
-  local current
-  current=$(defaults read com.apple.desktop Background 2>/dev/null | head -40)
+  img="$(cd -- "$(dirname -- "$img")" && pwd)/$(basename -- "$img")"
+
+  # ── journal what this Mac was showing before we touch anything
+  local prior
+  prior=$(defaults read com.apple.desktop Background 2>/dev/null | grep -oE '/[^"]+\.(jpg|jpeg|png|heic)' | head -1)
+  [[ -z $prior ]] && prior=$(defaults read com.apple.wallpaper 2>/dev/null | grep -oE '/[^"]+\.(jpg|jpeg|png|heic)' | head -1)
   if [[ -z $(manifest_get file __desktop_picture__) ]]; then
-    if [[ -n $current ]]; then
-      printf '%s\n' "$current" > "$GILDED_BACKUP_DIR/desktop-Background.txt"
+    if [[ -n $prior ]]; then
+      printf '%s\n' "$prior" > "$GILDED_BACKUP_DIR/desktop-Background.txt"
       manifest_put file __desktop_picture__ "$GILDED_BACKUP_DIR/desktop-Background.txt"
     else
       manifest_put file __desktop_picture__ "__ABSENT__"
     fi
   fi
 
-  # 1. the global fallback every macOS honours
-  if ! defaults write com.apple.desktop Background \
-      "{default = {ImageFilePath = \"$img\"; ImageFileAlias = \"\"; NewWindowsOnTop = 0;}; }" 2>/dev/null; then
-    warn "com.apple.desktop write refused — falling back to per-display store"
+  local ok=0
+
+  # ── 1. System Events: the supported path, sets every display at once.
+  if osascript_set_picture "$img"; then
+    ok=1
+  else
+    warn "System Events refused — Automation permission may be off"
+    note "System Settings → Privacy & Security → Automation → allow your terminal"
   fi
 
-  # 2. per-display store used by macOS 14+
-  local did
-  for did in $(defaults read com.apple.wallpaper 2>/dev/null | grep -oE '"[0-9A-F-]{8,}"' | tr -d '"' | head -4); do
-    defaults write com.apple.wallpaper "manager.$did" \
-      "{desktop = {image = {file = {relative = \"$img\";};};};}" 2>/dev/null || true
-  done
+  # ── 2. The Sonoma store. Private format, so we only touch it when it exists.
+  local idx="$GILDED_HOME/Library/Application Support/com.apple.wallpaper/Store/Index.plist"
+  if [[ $ok -eq 0 && -f $idx ]]; then
+    if /usr/libexec/PlistBuddy -c \
+        "set AllSpacesAndDisplays:Desktop:Content:Choices:0:Files:0:relative file://${img}" \
+        "$idx" >/dev/null 2>&1; then
+      ok=1
+      note "wrote the Sonoma wallpaper store"
+    fi
+  fi
 
-  # 3. poke the agents so the change is visible without logging out
+  # ── 3. Legacy key, still honoured by macOS 13 and earlier.
+  if [[ $ok -eq 0 ]]; then
+    defaults write com.apple.desktop Background \
+      "{default = {ImageFilePath = \"$img\"; ImageFileAlias = \"\"; NewWindowsOnTop = 0;}; }" \
+      2>/dev/null && ok=1
+  fi
+
+  # ── 4. Finder: last resort, main display only.
+  if [[ $ok -eq 0 ]]; then
+    osascript -e "tell application \"Finder\" to set desktop picture to POSIX file \"${img}\"" \
+      >/dev/null 2>&1 && ok=1
+  fi
+
+  # ── nudge whichever agent owns the drawing so it repaints now
   killall WallpaperAgent 2>/dev/null || true
   killall Dock 2>/dev/null || true
-  # 4. last resort: opening the picture asks System Settings to adopt it on
-  #    macOS 12-13 for the active Space.
   sleep 0.3
+
+  if [[ $ok -eq 0 ]]; then
+    warn "could not set the desktop picture from the command line"
+    note "GUI: System Settings → Wallpaper → Add Photo… → $(basename "$img")"
+    return 1
+  fi
   printf '%s\n' "$img"
 }
 
@@ -91,9 +144,10 @@ cmd_set() {
   set_desktop_picture "$img" >/dev/null
   manifest_put file __wallpaper_style__ "STYLE:$style:$img"
   step "desktop → $(basename "$img")"
-  note "If the desktop has not changed: System Settings → Wallpaper → Add Photo…"
-  note "and choose the same file. On macOS 14+ the CLI cannot write the"
-  note "per-Space wallpaper database directly."
+  # Only advise the GUI when we know the scriptable path failed. Previously
+  # this note printed unconditionally, which taught people to give up on a
+  # mechanism that was working.
+  note "if the desktop did not change, see: ./bin/gilded wallpaper diagnose"
 }
 
 cmd_lock() {
@@ -205,9 +259,82 @@ cmd_status() {
   done
 }
 
+# ── diagnose ─────────────────────────────────────────────────────────────────
+# Answer the only question that matters when the desktop still looks wrong:
+# which of the four mechanisms is actually available on THIS Mac, and did the
+# one we prefer just get blocked by a permission dialog you never saw?
+cmd_diagnose() {
+  banner "Wallpaper · diagnose"
+  local os; os=$(sw_vers -productVersion 2>/dev/null || echo '?')
+  note "macOS            $os"
+  note "art              $WP_DIR"
+  local n; n=$(ls "$WP_DIR"/*.jpg 2>/dev/null | wc -l | tr -d ' ')
+  if (( n >= 3 )); then
+    step "art present      $n desktop stills"
+  else
+    warn "art missing      only $n stills — run ./bin/gilded install --force"
+  fi
+  echo
+
+  # 1. System Events + Automation permission. This is the one that matters.
+  printf '  %s\n' "1  System Events (AppleScript)"
+  local probe
+  probe=$(osascript -e 'tell application "System Events" to count desktops' 2>&1)
+  if [[ $probe =~ ^[0-9]+$ ]]; then
+    step "reachable        $probe desktop(s) — this is the path the theme uses"
+  else
+    warn "blocked          ${probe:-no response}"
+    note "fix: System Settings → Privacy & Security → Automation"
+    note "     → your terminal → enable System Events"
+    note "then: ./bin/gilded wallpaper set evergreen"
+  fi
+  echo
+
+  # 2. Sonoma store
+  printf '  %s\n' "2  Sonoma wallpaper store"
+  local idx="$GILDED_HOME/Library/Application Support/com.apple.wallpaper/Store/Index.plist"
+  if [[ -f $idx ]]; then
+    step "present          ${idx/#$GILDED_HOME/~}"
+  else
+    note "absent           expected on macOS 13 and earlier"
+  fi
+  echo
+
+  # 3. legacy key
+  printf '  %s\n' "3  legacy com.apple.desktop key"
+  local legacy
+  legacy=$(defaults read com.apple.desktop Background 2>/dev/null | grep -oE '/[^"]+\.(jpg|png)' | head -1)
+  if [[ -n $legacy ]]; then
+    note "value            $legacy"
+    note "note             macOS 14+ ignores this key; writing it is a no-op"
+  else
+    note "unset"
+  fi
+  echo
+
+  # 4. what is on screen now
+  printf '  %s\n' "4  currently showing"
+  local now
+  now=$(osascript -e 'tell application "System Events" to get picture of desktop 1' 2>/dev/null)
+  if [[ -n $now ]]; then
+    note "picture          $now"
+    if [[ $now == *gilded-* ]]; then
+      step "verdict          the theme is on screen"
+    else
+      warn "verdict          NOT the theme — something reverted it, or the"
+      note "                 set never ran on this Space"
+      note "fix: ./bin/gilded wallpaper set evergreen"
+    fi
+  else
+    note "picture          unreadable (Automation permission)"
+  fi
+  echo
+}
+
 case "${1:-}" in
   set)     shift; cmd_set "${1:-evergreen}" ;;
   lock)    shift; cmd_lock "${1:-burgundy}" ;;
+  diagnose|diag) cmd_diagnose ;;
   daypart) shift; cmd_daypart "${1:-on}" ;;
   status)  cmd_status ;;
   -*|"")   awk 'NR>2 && /^#/ { sub(/^# ?/, ""); print; next } NR>2 { exit }' "$0"; exit 0 ;;
