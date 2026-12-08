@@ -343,10 +343,67 @@ t "wallpaper prefers System Events over the dead legacy key" bash -c '
   [[ "$a" -lt "$first_write" ]] || { echo "osascript=$a legacy_write=$first_write"; exit 1; }
 ' _ "$ROOT/scripts/gilded-wallpaper.sh"
 
+# ── the Tahoe lesson: exit code zero proves nothing. Every one of these
+#    stubs returns success from osascript; only the readback tells the truth.
+wallstub() { # wallstub <dir> <works|silent|denied>
+  local sb="$1" mode="$2"
+  cat > "$sb/bin/osascript" <<EOAS
+#!/bin/sh
+prog="\$*"; [ -t 0 ] || prog="\$prog\$(cat)"
+case "\$prog" in
+  *"get picture of desktop"*)
+     [ -f "$sb/state" ] && cat "$sb/state" || echo "/System/Library/Desktop Pictures/Tahoe.heic" ;;
+  *"set picture"*|*"set desktop picture"*)
+     case "$mode" in
+       works)  echo "$WANT" > "$sb/state" ;;
+       silent) : ;;
+       denied) exit 1 ;;
+     esac ;;
+esac
+exit 0
+EOAS
+  chmod +x "$sb/bin/osascript"
+}
+
+wall_run() { # wall_run <mode> → runs set, prints output
+  local mode="$1" sb; sb=$(mktemp -d)
+  mkdir -p "$sb/bin" "$sb/home/.gilded/backups" "$sb/def"
+  cp "$SANDBOX/bin/uname" "$SANDBOX/bin/sw_vers" "$SANDBOX/bin/killall" \
+     "$SANDBOX/bin/plutil" "$SANDBOX/bin/open" "$SANDBOX/bin/launchctl" \
+     "$SANDBOX/bin/defaults" "$sb/bin/" 2>/dev/null || true
+  printf '#!/bin/sh\nexit 0\n' > "$sb/bin/launchctl"; chmod +x "$sb/bin/launchctl"
+  WANT="$ROOT/wallpapers/gilded-evergreen-4k.jpg"
+  wallstub "$sb" "$mode"
+  HOME="$sb/home" FAKE_DEFAULTS="$sb/def" PATH="$sb/bin:/tmp/bare" \
+    bash "$ROOT/scripts/gilded-wallpaper.sh" set evergreen 2>&1
+}
+
+# These call the local wall_run helper directly: `t` execs its arguments, so it
+# cannot see a shell function, and a piped run loses the exit status.
+printf '  %s\n' "$(dim 'wallpaper — the Tahoe no-op')"
+check_wall() { # check_wall <mode> <expect-substring> <label>
+  local mode="$1" want="$2" label="$3" out
+  out=$(wall_run "$mode")
+  if [[ $out == *"$want"* ]]; then
+    PASS=$((PASS+1)); printf '  %s %s\n' "$(green '✓')" "$label"
+  else
+    FAIL=$((FAIL+1)); FAILED_NAMES+=("$label")
+    printf '  %s %s\n' "$(red '✗')" "$label"
+    printf '    expected to contain: %s\n    got: %s\n' "$want" "${out//$'\n'/ | }"
+  fi
+}
+check_wall works  "verified on screen" "a real change is confirmed by reading the desktop back"
+check_wall silent "not applied"       "a silent no-op is NOT reported as success"
+check_wall denied "not applied"       "a denied permission is reported as a failure"
+
+t "wallpaper set uses POSIX file, not a bare string" bash -c '
+  grep -q "set picture to POSIX file" "$1" || exit 1
+' _ "$ROOT/scripts/gilded-wallpaper.sh"
+
 t "wallpaper diagnose reports when the theme is not on screen" bash -c '
   export HOME=$(mktemp -d) FAKE_DEFAULTS=$(mktemp -d)
   export PATH="$1/bin:$PATH"
-  printf "%s\n" "#!/bin/sh" "case \"\$*\" in *\"count desktops\"*) echo 1 ;; *\"picture of desktop\"*) echo \"/System/Library/Desktop Pictures/Sequoia.heic\" ;; esac" "exit 0" > "$1/bin/osascript"
+  printf "%s\n" "#!/bin/sh" "prog=\"\$*\"; [ -t 0 ] || prog=\"\$prog\$(cat)\"" "case \"\$prog\" in *\"count desktops\"*) echo 1 ;; *\"picture of desktop\"*) echo \"/System/Library/Desktop Pictures/Sequoia.heic\" ;; esac" "exit 0" > "$1/bin/osascript"
   chmod +x "$1/bin/osascript"
   out=$("$2" diagnose 2>&1)
   case $out in *"NOT the theme"*) exit 0 ;; *) echo "$out"; exit 1 ;; esac
@@ -355,7 +412,7 @@ t "wallpaper diagnose reports when the theme is not on screen" bash -c '
 t "wallpaper diagnose passes when the theme IS on screen" bash -c '
   export HOME=$(mktemp -d) FAKE_DEFAULTS=$(mktemp -d)
   export PATH="$1/bin:$PATH"
-  printf "%s\n" "#!/bin/sh" "case \"\$*\" in *\"count desktops\"*) echo 1 ;; *\"picture of desktop\"*) echo \"$3\" ;; esac" "exit 0" > "$1/bin/osascript"
+  printf "%s\n" "#!/bin/sh" "prog=\"\$*\"; [ -t 0 ] || prog=\"\$prog\$(cat)\"" "case \"\$prog\" in *\"count desktops\"*) echo 1 ;; *\"picture of desktop\"*) echo \"$3\" ;; esac" "exit 0" > "$1/bin/osascript"
   chmod +x "$1/bin/osascript"
   out=$("$2" diagnose 2>&1)
   case $out in *"the theme is on screen"*) exit 0 ;; *) echo "$out"; exit 1 ;; esac

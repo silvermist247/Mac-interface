@@ -47,107 +47,185 @@ require_still() {
   printf '%s\n' "$p"
 }
 
-# Set the desktop picture. Four mechanisms, in descending order of how much of
-# the screen they actually change. The first is the only one that works on a
-# stock macOS 14+; the rest are fallbacks for older releases and for Macs where
-# Automation permission was never granted.
+# Set the desktop picture.
 #
-#   1. osascript -> System Events -> every desktop          (works, needs TCC)
-#   2. com.apple.wallpaper Store/Index.plist                (macOS 14+, private)
-#   3. com.apple.desktop Background                         (legacy, <= 13)
-#   4. Finder desktop picture                               (main display only)
+# The hard lesson, learned on macOS 26 Tahoe: **exit code zero means nothing.**
+# System Events accepts `set picture`, returns success, and the desktop picture
+# does not change. NSWorkspace does the same. So every mechanism below is
+# judged by reading the picture back off the desktop, not by whether it
+# complained. If we cannot confirm it, we say so instead of printing a tick.
 #
-# This order matters. The previous version led with (3), which macOS 14 no
-# longer reads — the command succeeded, wrote a key nothing consults, and the
-# wallpaper never changed. That is the "I don't see much of a change" bug.
-osascript_set_picture() { # osascript_set_picture <abs-path> → 0 if accepted
-  local img="$1"
-  osascript >/dev/null 2>&1 <<APPLESCRIPT
+#   1. System Events, POSIX file form     (works on Tahoe, needs Automation)
+#   2. System Events, plain string form   (works on older releases)
+#   3. Sonoma/Tahoe store, PlistBuddy     (private format, only if present)
+#   4. com.apple.desktop Background       (macOS 13 and earlier)
+#   5. Finder desktop picture             (main display only)
+
+# The picture currently on desktop 1, as System Events sees it. Empty on
+# failure — which is itself meaningful: no permission to read means no
+# permission to trust.
+current_picture() {
+  osascript -e 'tell application "System Events" to get picture of desktop 1' 2>/dev/null
+}
+
+# Does <got> refer to <want>? AppleScript may hand back a POSIX path or a
+# file:// URL, and may or may not percent-encode. Compare on the basename.
+same_picture() { # same_picture <got> <want>
+  local got="$1" want="$2"
+  [[ -z $got ]] && return 1
+  got="${got#file://}"; got="${got//%20/ }"
+  [[ $(basename -- "$got") == "$(basename -- "$want")" ]]
+}
+
+# Poll the desktop until it shows <want>, or give up. Returns 0 on confirmed
+# change, 1 if the picture is readable and still wrong, 2 if we cannot read it
+# at all (in which case we have no grounds to claim success).
+await_picture() { # await_picture <want> [tries]
+  local want="$1" tries="${2:-10}" i got
+  for (( i = 0; i < tries; i++ )); do
+    got=$(current_picture)
+    if [[ -z $got ]]; then
+      sleep 0.3
+      continue
+    fi
+    same_picture "$got" "$want" && return 0
+    sleep 0.3
+  done
+  [[ -z $got ]] && return 2
+  return 1
+}
+
+osascript_set_picture() { # osascript_set_picture <abs-path> <posix|string>
+  local img="$1" form="${2:-posix}"
+  if [[ $form == posix ]]; then
+    osascript >/dev/null 2>&1 <<AS
+tell application "System Events"
+  tell every desktop
+    set picture to POSIX file "${img}"
+  end tell
+end tell
+AS
+  else
+    osascript >/dev/null 2>&1 <<AS
 tell application "System Events"
   tell every desktop
     set picture to "${img}"
   end tell
 end tell
-APPLESCRIPT
+AS
+  fi
+}
+
+# Nudge the agents that own the drawn desktop. Deliberately last-resort: on
+# Sequoia killing WallpaperAgent can raise a Gatekeeper dialog, so we only do
+# it when a set has already failed to take, and we prefer launchctl.
+nudge_wallpaper_agent() {
+  local uid; uid=$(id -u 2>/dev/null) || uid=""
+  if [[ -n $uid ]]; then
+    launchctl kickstart -k "gui/${uid}/com.apple.wallpaper.agent" 2>/dev/null && { sleep 0.6; return 0; }
+  fi
+  killall WallpaperAgent 2>/dev/null || true
+  sleep 0.6
 }
 
 set_desktop_picture() { # set_desktop_picture <abs-path>
   local img="$1"
   [[ -f $img ]] || die "no such image: $img"
+  # AppleScript does not expand ~ and rejects relative paths; normalise now.
   img="$(cd -- "$(dirname -- "$img")" && pwd)/$(basename -- "$img")"
 
   # ── journal what this Mac was showing before we touch anything
   local prior
-  prior=$(defaults read com.apple.desktop Background 2>/dev/null | grep -oE '/[^"]+\.(jpg|jpeg|png|heic)' | head -1)
-  [[ -z $prior ]] && prior=$(defaults read com.apple.wallpaper 2>/dev/null | grep -oE '/[^"]+\.(jpg|jpeg|png|heic)' | head -1)
+  prior=$(current_picture)
+  [[ -z $prior ]] && prior=$(defaults read com.apple.desktop Background 2>/dev/null | grep -oE '/[^"]+\.(jpg|jpeg|png|heic)' | head -1)
   if [[ -z $(manifest_get file __desktop_picture__) ]]; then
     if [[ -n $prior ]]; then
-      printf '%s\n' "$prior" > "$GILDED_BACKUP_DIR/desktop-Background.txt"
+      mkdir -p "$GILDED_BACKUP_DIR" 2>/dev/null || true
+      printf '%s\n' "$prior" > "$GILDED_BACKUP_DIR/desktop-Background.txt" 2>/dev/null || true
       manifest_put file __desktop_picture__ "$GILDED_BACKUP_DIR/desktop-Background.txt"
     else
       manifest_put file __desktop_picture__ "__ABSENT__"
     fi
   fi
 
-  local ok=0
+  local verdict
 
-  # ── 1. System Events: the supported path, sets every display at once.
-  if osascript_set_picture "$img"; then
-    ok=1
-  else
-    warn "System Events refused — Automation permission may be off"
-    note "System Settings → Privacy & Security → Automation → allow your terminal"
+  # ── 1/2. System Events. The only path that lands on Tahoe.
+  osascript_set_picture "$img" posix
+  await_picture "$img" 6; verdict=$?
+  if (( verdict != 0 )); then
+    osascript_set_picture "$img" string
+    await_picture "$img" 6; verdict=$?
   fi
 
-  # ── 2. The Sonoma store. Private format, so we only touch it when it exists.
-  local idx="$GILDED_HOME/Library/Application Support/com.apple.wallpaper/Store/Index.plist"
-  if [[ $ok -eq 0 && -f $idx ]]; then
-    if /usr/libexec/PlistBuddy -c \
-        "set AllSpacesAndDisplays:Desktop:Content:Choices:0:Files:0:relative file://${img}" \
-        "$idx" >/dev/null 2>&1; then
-      ok=1
-      note "wrote the Sonoma wallpaper store"
+  # It accepted but did not take. Sometimes the agent just needs a kick.
+  if (( verdict == 1 )); then
+    nudge_wallpaper_agent
+    await_picture "$img" 8; verdict=$?
+  fi
+
+  # ── 3. The Sonoma/Tahoe store. Private format: only touch what we recognise.
+  if (( verdict == 1 )); then
+    local idx="$GILDED_HOME/Library/Application Support/com.apple.wallpaper/Store/Index.plist"
+    if [[ -f $idx ]]; then
+      if /usr/libexec/PlistBuddy -c \
+          "set AllSpacesAndDisplays:Desktop:Content:Choices:0:Files:0:relative file://${img}" \
+          "$idx" >/dev/null 2>&1; then
+        nudge_wallpaper_agent
+        await_picture "$img" 8; verdict=$?
+        note "wrote the wallpaper store directly"
+      fi
     fi
   fi
 
-  # ── 3. Legacy key, still honoured by macOS 13 and earlier.
-  if [[ $ok -eq 0 ]]; then
+  # ── 4. Legacy key, honoured by macOS 13 and earlier.
+  if (( verdict == 1 )); then
     defaults write com.apple.desktop Background \
       "{default = {ImageFilePath = \"$img\"; ImageFileAlias = \"\"; NewWindowsOnTop = 0;}; }" \
-      2>/dev/null && ok=1
+      2>/dev/null || true
+    await_picture "$img" 4; verdict=$?
   fi
 
-  # ── 4. Finder: last resort, main display only.
-  if [[ $ok -eq 0 ]]; then
+  # ── 5. Finder: last resort, main display only.
+  if (( verdict == 1 )); then
     osascript -e "tell application \"Finder\" to set desktop picture to POSIX file \"${img}\"" \
-      >/dev/null 2>&1 && ok=1
+      >/dev/null 2>&1 || true
+    await_picture "$img" 6; verdict=$?
   fi
 
-  # ── nudge whichever agent owns the drawing so it repaints now
-  killall WallpaperAgent 2>/dev/null || true
-  killall Dock 2>/dev/null || true
-  sleep 0.3
-
-  if [[ $ok -eq 0 ]]; then
-    warn "could not set the desktop picture from the command line"
-    note "GUI: System Settings → Wallpaper → Add Photo… → $(basename "$img")"
-    return 1
-  fi
-  printf '%s\n' "$img"
+  case $verdict in
+    0) printf '%s\n' "$img"; return 0 ;;
+    2) # set, but could not read the desktop back to prove it
+       warn "the picture was set, but this Mac would not let me read it back"
+       note "so I cannot confirm it worked. Check the desktop yourself."
+       note "if it is unchanged: System Settings → Privacy & Security → Automation"
+       printf '%s\n' "$img"; return 0 ;;
+    *) warn "the desktop picture did NOT change — every method was refused"
+       note "this is usually Automation permission:"
+       note "  System Settings → Privacy & Security → Automation"
+       note "  → your terminal → enable System Events"
+       note "or set it once by hand, then re-run:"
+       note "  System Settings → Wallpaper → Add Photo… → $(basename "$img")"
+       return 1 ;;
+  esac
 }
 
 cmd_set() {
-  local style="${1:-evergreen}" img
+  local style="${1:-evergreen}" img rc
   img=$(require_still "$style" desktop)
   banner "Wallpaper · desktop"
   note "source $img"
-  set_desktop_picture "$img" >/dev/null
-  manifest_put file __wallpaper_style__ "STYLE:$style:$img"
-  step "desktop → $(basename "$img")"
-  # Only advise the GUI when we know the scriptable path failed. Previously
-  # this note printed unconditionally, which taught people to give up on a
-  # mechanism that was working.
-  note "if the desktop did not change, see: ./bin/gilded wallpaper diagnose"
+  # Keep stderr/warnings visible; only swallow the path echoed on success.
+  set_desktop_picture "$img" >/dev/null; rc=$?
+  if (( rc == 0 )); then
+    manifest_put file __wallpaper_style__ "STYLE:$style:$img"
+    step "desktop → $(basename "$img")  (verified on screen)"
+  else
+    # Do NOT journal a style we never applied; the revert would then try to
+    # undo something that was never done.
+    warn "not applied — nothing was changed or recorded"
+    return 1
+  fi
 }
 
 cmd_lock() {

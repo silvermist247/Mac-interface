@@ -383,6 +383,29 @@ Sonoma store exists, what the legacy key says, and **what is actually on
 screen right now**. If the last line says `NOT the theme`, the other three
 are context, not comfort.
 
+### On macOS 26 Tahoe, the command line may simply not work
+
+Tahoe (26.x) has a real bug: `System Events` accepts `set picture`, exits
+**0**, and the desktop does not change. `NSWorkspace` does the same. There is
+no error to catch — only a picture that never moves.
+
+This is why `wallpaper set` now reads the desktop back after setting it and
+will say `not applied` rather than printing a tick. If you see:
+
+```
+! not applied — nothing was changed or recorded
+```
+
+then the theme did the right thing by refusing to lie, and the remaining
+options are:
+
+1. **Grant Automation** (below) — this fixes it for most people.
+2. **Set it once by hand**, then the theme will verify it and stop bothering
+   you: System Settings → Wallpaper → Add Photo… → pick the still from
+   `wallpapers/`.
+3. **Wait for an Apple fix.** Search "Tahoe wallpaper AppleScript" if you want
+   company; it is widely reported, including on 26.1 and 26.5.
+
 ### The most likely cause: a permission dialog you never saw
 
 Setting the wallpaper uses AppleScript to drive System Events, which needs
