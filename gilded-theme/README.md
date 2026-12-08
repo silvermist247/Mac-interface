@@ -40,13 +40,57 @@ than faked. `docs/NOTES.md` is the honest list of which is which.
 ```bash
 brew install imagemagick          # the only dependency
 cd gilded-theme
-./install.sh                      # walks all nine phases, asks before each
+./bin/gilded install              # walks all nine phases, asks before each
 ```
 
 Or, all at once:
 
 ```bash
-./install.sh --all
+./bin/gilded install -y
+```
+
+---
+
+## Coming back to it
+
+Three weeks later, when you have forgotten every path:
+
+```bash
+./bin/gilded
+```
+
+```
+   ◆   THE GILDED EDITION
+   a software-only couture skin for macOS
+
+   chrome
+   ● accent                 system green
+   ● highlight              antique gold — this is the one that reads
+   ● appearance             Dark
+   ● dock hidden            autohide=true
+   ● solid chrome           reduceTransparency=true
+
+   the skin is on.
+   ...
+   journal 48 records in ~/.gilded/manifest.tsv
+```
+
+It reads the journal and the live defaults and tells you the truth about the
+current state. If the skin is off but the art survived a revert, it says so.
+
+| | |
+|---|---|
+| `./bin/gilded` | what is on this Mac right now |
+| `./bin/gilded doctor` | can this Mac run all of it |
+| `./bin/gilded daypart` | 07:30 frost · 15:00 green · 19:30 wine |
+| `./bin/gilded festive` | dress for the evening |
+| `./bin/gilded revert` | the Holiday Return Policy |
+| `./bin/gilded help` | every verb |
+
+Put it on your `PATH` to make it a real command:
+
+```bash
+ln -sf "$PWD/bin/gilded" /usr/local/bin/gilded
 ```
 
 ---

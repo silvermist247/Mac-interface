@@ -6,5 +6,8 @@ wallpapers/*.png
 __pycache__/
 *.pyc
 
-# Local state
-bin/
+# Local state.
+# bin/ holds two very different things: `gilded`, which is source and must be
+# committed, and `gilded-festive`, which gilded-ritual.sh generates per-machine.
+# Ignoring the directory would silently ship a repo with no CLI.
+bin/gilded-festive

@@ -120,7 +120,7 @@ printf '\n  %s\n  %s\n\n' "$(dim 'The Gilded Edition · safety net')" \
 #  1. every script parses
 # ═════════════════════════════════════════════════════════════════════════════
 printf '  %s\n' "$(dim 'syntax')"
-for f in "$ROOT"/scripts/*.sh "$ROOT"/scripts/lib/common.sh "$ROOT"/install.sh; do
+for f in "$ROOT"/scripts/*.sh "$ROOT"/scripts/lib/common.sh "$ROOT"/install.sh "$ROOT"/bin/gilded; do
   t "parses $(basename "$f")" bash -n "$f"
 done
 t "parses zsh/gilded.zsh structurally" python3 - "$ROOT/zsh/gilded.zsh" <<'PY'
@@ -293,6 +293,26 @@ PY
 # ═════════════════════════════════════════════════════════════════════════════
 #  5. adversarial inputs
 # ═════════════════════════════════════════════════════════════════════════════
+printf '\n  %s\n' "$(dim 'the gilded command')"
+
+t "gilded help exits 0" bash -c "'$ROOT/bin/gilded' help >/dev/null 2>&1"
+t "gilded help lists every verb" bash -c "
+  out=\$('$ROOT/bin/gilded' help 2>&1)
+  for v in install dry daypart festive retire countdown revert doctor; do
+    case \$out in *\"gilded \$v\"*) ;; *) echo \"missing \$v\"; exit 1 ;; esac
+  done"
+t "gilded rejects an unknown verb" bash -c "
+  ! '$ROOT/bin/gilded' not-a-verb >/dev/null 2>&1"
+t "gilded status handles a Mac with no journal" bash -c "
+  export HOME=\$(mktemp -d)
+  out=\$('$ROOT/bin/gilded' 2>&1)
+  case \$out in *'never been dressed'*) exit 0 ;; *) echo \"\$out\"; exit 1 ;; esac"
+t "gilded countdown agrees with the plugin" bash -c "
+  export HOME=\$(mktemp -d) PATH='$SANDBOX/bin:\$PATH'
+  a=\$('$ROOT/bin/gilded' countdown 2>&1 | tr -dc '0-9' | head -c 4)
+  b=\$('$ROOT/scripts/gilded-countdown.sh' 2>&1 | tr -dc '0-9' | head -c 4)
+  [[ \$a == \$b ]] || { echo \"cli=\$a plugin=\$b\"; exit 1; }"
+
 printf '\n  %s\n' "$(dim 'adversarial inputs')"
 # fresh sandbox: the fake-Darwin binaries must still be on PATH
 setup_sandbox

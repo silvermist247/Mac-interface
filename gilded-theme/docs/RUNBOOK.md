@@ -2,10 +2,38 @@
 
 One evening, nine phases, three hours. This document is the *complete* manual
 version of every phase: exact clicks, exact commands, and the reason each step
-exists. If you would rather not read it, `./install.sh` walks the same path.
+exists. If you would rather not read it, `./bin/gilded install` walks the same
+path.
 
 > **The promise:** nothing is glued to the machine, nothing needs sudo, and
-> `./scripts/gilded-revert.sh` puts every single change back.
+> `./bin/gilded revert` puts every single change back.
+
+---
+
+## Where am I? What is running?
+
+Before anything else, ask the machine:
+
+```bash
+./bin/gilded            # or: ./bin/gilded status
+```
+
+It reads `~/.gilded/manifest.tsv` and the live `defaults` and prints five rows
+of chrome state, the asset inventory, the ritual, and the journal size. If the
+gold highlight is set, it says **the skin is on**; if you reverted but kept the
+art, it says so and tells you how to dress again.
+
+| What you want | Type |
+|---|---|
+| the full picture | `./bin/gilded` |
+| to finish a half-done install | `./bin/gilded install` (already-done phases are no-ops) |
+| to see the plan without running it | `./bin/gilded dry` |
+| to check this Mac can do it | `./bin/gilded doctor` |
+| to undo everything | `./bin/gilded revert` |
+| the days, right now | `./bin/gilded countdown` |
+
+`install.sh` is still there and still works — `bin/gilded install` is the same
+program with a shorter name. Nothing about the phases changed.
 
 ---
 
