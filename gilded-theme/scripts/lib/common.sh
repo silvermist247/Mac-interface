@@ -23,7 +23,9 @@ readonly GILDED_GOLD="#C9A227"
 readonly GILDED_IVORY="#F4EFE4"
 
 # Derived tones (never promote these to public docs without a reason).
-readonly GILDED_IVORY_DIM="#CB C4 B4"     # unused; kept for future icons
+# Ivory at 80% toward the noir ground — used for secondary label text on the
+# lock-screen compositions and any future icon set.
+readonly GILDED_IVORY_DIM="#CBC4B4"
 readonly GILDED_NOIR="#0A0908"
 
 # ─────────────────────────────────────────────────────────────────────────────
