@@ -65,6 +65,9 @@ brew install imagemagick
 
 Without it, the installer uses the art already in the repo and says so.
 
+Stuck on a `git` error, or `./bin/gilded: no such file or directory`?
+See [docs/RUNBOOK.md → If the clone goes wrong](docs/RUNBOOK.md#if-the-clone-goes-wrong).
+
 ---
 
 ## Coming back to it

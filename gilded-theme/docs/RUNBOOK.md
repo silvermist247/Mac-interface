@@ -362,3 +362,81 @@ Things it deliberately does **not** touch:
 - Photos albums and widget layouts
 
 Each of those is listed with its own undo in `docs/REVERT.md`.
+
+---
+
+## If the clone goes wrong
+
+Two failure modes account for almost every stuck install. Both are `git`
+complaining, not the theme.
+
+### "destination path 'Mac-interface' already exists and is not an empty directory"
+
+An earlier attempt left a folder behind — usually from cloning the wrong
+branch, which gives you a README and nothing else. Rather than deleting it,
+fetch the branch into it:
+
+```bash
+cd ~/Mac-interface
+git fetch origin arena/020af178-mac-interface
+git checkout FETCH_HEAD
+```
+
+> `git checkout arena/020af178-mac-interface` fails on a shallow clone with
+> `pathspec did not match any file(s) known to git` — shallow clones only
+> fetch `main`, so the remote branch ref was never created. `FETCH_HEAD` is
+> the branch you just fetched, and always exists after a fetch.
+
+Then confirm you got the goods:
+
+```bash
+ls gilded-theme
+```
+
+You should see `README.md  bin  config  docs  folders  icons  scripts  sounds
+tests  wallpapers`. If you see only `README.md`, the checkout did not take.
+
+### "no such file or directory: ./bin/gilded"
+
+You are in the wrong folder. `./` means *right here*, so the shell is looking
+for `bin/gilded` inside wherever you currently are. Check:
+
+```bash
+pwd
+```
+
+You want this to end in `Mac-interface/gilded-theme`. If it does not:
+
+```bash
+cd ~/Mac-interface/gilded-theme
+```
+
+If `cd` itself fails with `no such file or directory`, the folder is not
+there — go back to the clone section above.
+
+### Starting over cleanly
+
+If the folder is beyond repair, deleting it costs nothing but the download:
+
+```bash
+cd ~
+rm -rf Mac-interface
+git clone --branch arena/020af178-mac-interface \
+  https://github.com/silvermist247/Mac-interface.git
+cd Mac-interface/gilded-theme
+./bin/gilded install
+```
+
+`rm -rf` is permanent — make sure the path is exactly `Mac-interface` before
+you press Return. Nothing inside the repo matters: it is all in git.
+
+### Useful things to type when lost
+
+| | |
+|---|---|
+| `pwd` | where am I |
+| `ls` | what is here |
+| `ls gilded-theme` | did the download work |
+| `cd ~` | go home |
+| `cd -` | go back to the last folder |
+| `↑` | the previous command, to edit and re-run |
