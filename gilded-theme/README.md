@@ -133,6 +133,36 @@ Wire it to the Dock, a Stream Deck key, or ⌥⌘F. Schedule it for 18:00 with:
 
 ---
 
+## The living scene
+
+The three stills are finished images. macOS draws a desktop picture as a flat
+bitmap and never sends it a mouse event, so **a static wallpaper can never
+react to hover** — no language or trick changes that.
+
+So the same composition also exists as a live canvas:
+
+```bash
+./bin/gilded scene preview   # try the hover in a browser, right now
+./bin/gilded scene run       # pin it to the desktop
+./bin/gilded scene stop
+```
+
+Snowflakes scatter from your pointer, light up gold, and spring back. A gold
+ring replaces the cursor, with a short spark trail behind it.
+
+The trade-off, stated plainly: **a window that receives hover cannot sit
+behind Finder's desktop icons.** The window level that allows one forbids the
+other, and that is a property of the window server, not of this code.
+
+| mode | behind icons | hover |
+|---|---|---|
+| `scene run` | no | yes |
+| `scene run --passive` | yes | no |
+| static wallpaper | yes | never |
+
+Needs Xcode Command Line Tools (`xcode-select --install`) to compile the host;
+the canvas itself needs nothing.
+
 ## The wallpaper forge
 
 The three stills are **generated**, not downloaded. An AWK motif library draws

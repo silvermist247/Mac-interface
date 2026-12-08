@@ -123,6 +123,38 @@ printf '  %s\n' "$(dim 'syntax')"
 for f in "$ROOT"/scripts/*.sh "$ROOT"/scripts/lib/common.sh "$ROOT"/install.sh "$ROOT"/bin/gilded; do
   t "parses $(basename "$f")" bash -n "$f"
 done
+t "scene canvas exists" test -f "$ROOT/scene/gilded-scene.html"
+
+t "scene canvas JS parses" bash -c '
+  command -v node >/dev/null 2>&1 || exit 0
+  python3 -c "
+import re, sys
+src = open(sys.argv[1]).read()
+m = re.search(r\"<script>(.*?)</script>\", src, re.S)
+open(sys.argv[2], \"w\").write(m.group(1))
+" "$1" /tmp/gilded-scene-check.js
+  node --check /tmp/gilded-scene-check.js
+' _ "$ROOT/scene/gilded-scene.html"
+
+t "scene locks to the four palette colours" bash -c '
+  for c in 0B3B2E 6B1F2A C9A227 F4EFE4; do
+    grep -qi "$c" "$1" || { echo "missing #$c"; exit 1; }
+  done
+' _ "$ROOT/scene/gilded-scene.html"
+
+t "scene hosts the window-level trade-off honestly" bash -c '
+  s="$1"
+  grep -q "ignoresMouseEvents = !opts.interactive" "$s" || exit 1
+  grep -q "windowLevel(interactive" "$s" || exit 1
+  grep -q "canJoinAllSpaces" "$s" || exit 1
+' _ "$ROOT/scene/main.swift"
+
+t "scene script refuses to build without swiftc" bash -c '
+  export PATH=/tmp/bare
+  out=$("$1" build 2>&1)
+  case $out in *"swiftc not found"*|*"Command Line Tools"*) exit 0 ;; *) echo "$out"; exit 1 ;; esac
+' _ "$ROOT/scripts/gilded-scene.sh"
+
 t "parses zsh/gilded.zsh structurally" python3 - "$ROOT/zsh/gilded.zsh" <<'PY'
 import sys, re
 src = open(sys.argv[1]).read()

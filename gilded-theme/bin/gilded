@@ -17,6 +17,8 @@
 #    gilded retire       put the evening away
 #    gilded countdown    print the days, and where the menu-bar plugin is
 #    gilded diagnose     is the wallpaper actually on screen? why not?
+#    gilded scene        the living wallpaper — hover the snowflakes
+#    gilded scene run    start it    ·    gilded scene preview  try it in a browser
 #    gilded revert       the Holiday Return Policy — undo everything
 #    gilded doctor       check this Mac can run all of it
 #
@@ -235,6 +237,7 @@ case "$verb" in
   chrome)            exec "$ROOT/scripts/gilded-chrome.sh" "$@" ;;
   wallpaper|wall)    exec "$ROOT/scripts/gilded-wallpaper.sh" "$@" ;;
   diagnose|diag)     exec "$ROOT/scripts/gilded-wallpaper.sh" diagnose ;;
+  scene)             exec "$ROOT/scripts/gilded-scene.sh" "${1:-status}" ;;
   daypart)           exec "$ROOT/scripts/gilded-wallpaper.sh" daypart "$@" ;;
   festive)           exec "$ROOT/scripts/gilded-ritual.sh" "${1:-festive}" ;;
   retire)            exec "$ROOT/scripts/gilded-ritual.sh" retire ;;
